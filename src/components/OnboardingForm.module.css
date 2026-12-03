@@ -108,40 +108,21 @@
     background: var(--accent);
 }
 
-.signOutBtn {
-    justify-self: end;
-    border: none;
-    background: transparent;
-    color: var(--text-secondary);
-    font-size: 13px;
-    font-weight: 600;
-    padding: 7px 12px;
-    border-radius: var(--radius-pill);
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-}
-
-.signOutBtn:hover {
-    background: rgba(18, 33, 28, 0.06);
-    color: var(--text-primary);
-}
-
 @media (max-width: 600px) {
     .topBar {
-        grid-template-columns: auto 1fr auto;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
         padding: 14px 16px;
     }
 
     .brandText,
-    .signOutLabel,
     .stepLabel {
         display: none;
     }
 
     .stepper {
-        justify-self: center;
-        padding: 5px 10px;
+        padding: 5px 12px;
     }
 }
 
@@ -152,6 +133,39 @@
     align-items: center;
     justify-content: center;
     padding: 12px 18px 40px;
+}
+
+.stage {
+    width: 100%;
+    max-width: 486px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+}
+
+.belowCardSignOut {
+    font-size: 13px;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.belowCardSignOutBtn {
+    border: none;
+    background: transparent;
+    padding: 2px 4px;
+    border-radius: var(--radius-xs);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.belowCardSignOutBtn:hover {
+    color: var(--accent-text);
+    text-decoration: underline;
+    text-underline-offset: 3px;
 }
 
 .card {

@@ -356,31 +356,16 @@ export default function OnboardingForm({
                     </span>
                 </nav>
 
-                {step === 1 ? (
-                    <button
-                        type="button"
-                        className={styles.signOutBtn}
-                        onClick={() => void authService.logout()}
-                        aria-label="Sign out"
-                    >
-                        <i
-                            className="fa-solid fa-right-from-bracket"
-                            aria-hidden="true"
-                        />
-                        <span className={styles.signOutLabel}>Sign out</span>
-                    </button>
-                ) : (
-                    <span aria-hidden="true" />
-                )}
+                <span aria-hidden="true" />
             </header>
 
             <main className={styles.main}>
                 {step === 1 ? (
-                    <section
-                        key="step-1"
-                        className={styles.card}
-                        aria-labelledby="onboarding-title"
-                    >
+                    <div key="step-1" className={styles.stage}>
+                        <section
+                            className={styles.card}
+                            aria-labelledby="onboarding-title"
+                        >
                         <div className={styles.header}>
                             <h1 id="onboarding-title" className={styles.title}>
                                 Create your profile
@@ -576,7 +561,19 @@ export default function OnboardingForm({
                                 is never shared.
                             </span>
                         </p>
-                    </section>
+                        </section>
+
+                        <p className={styles.belowCardSignOut}>
+                            <span>Wrong account?</span>
+                            <button
+                                type="button"
+                                className={styles.belowCardSignOutBtn}
+                                onClick={() => void authService.logout()}
+                            >
+                                Sign out
+                            </button>
+                        </p>
+                    </div>
                 ) : (
                     activeProfile && (
                         <section
