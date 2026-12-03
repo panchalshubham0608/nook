@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import styles from "./ConfirmDialog.module.css";
 
 interface Props {
@@ -6,6 +7,7 @@ interface Props {
     message: string;
     confirmText?: string;
     cancelText?: string;
+    variant?: "danger" | "primary";
     onConfirm: () => void;
     onCancel: () => void;
 }
@@ -16,23 +18,68 @@ export default function ConfirmDialog({
     message,
     confirmText = "Delete",
     cancelText = "Cancel",
+    variant = "danger",
     onConfirm,
     onCancel,
 }: Props) {
+    useEffect(() => {
+        if (!open) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape") onCancel();
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [open, onCancel]);
+
     if (!open) return null;
 
+    const isPrimary = variant === "primary";
+
     return (
-        <div className={styles.overlay}>
+        <div
+            className={styles.overlay}
+            onClick={(e) => {
+                if (e.target === e.currentTarget) onCancel();
+            }}
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="confirm-dialog-title"
+            aria-describedby="confirm-dialog-message"
+        >
             <div className={styles.dialog}>
-                <h3 className={styles.title}>{title}</h3>
-                <p className={styles.message}>{message}</p>
+                <span
+                    className={`${styles.iconBadge} ${isPrimary ? styles.iconPrimary : styles.iconDanger}`}
+                    aria-hidden="true"
+                >
+                    <i
+                        className={
+                            isPrimary
+                                ? "fa-solid fa-right-from-bracket"
+                                : "fa-regular fa-trash-can"
+                        }
+                    />
+                </span>
+                <h3 id="confirm-dialog-title" className={styles.title}>
+                    {title}
+                </h3>
+                <p id="confirm-dialog-message" className={styles.message}>
+                    {message}
+                </p>
 
                 <div className={styles.actions}>
-                    <button className={styles.cancelBtn} onClick={onCancel}>
+                    <button
+                        type="button"
+                        className={styles.cancelBtn}
+                        onClick={onCancel}
+                    >
                         {cancelText}
                     </button>
 
-                    <button className={styles.confirmBtn} onClick={onConfirm}>
+                    <button
+                        type="button"
+                        className={`${styles.confirmBtn} ${isPrimary ? styles.confirmPrimary : styles.confirmDanger}`}
+                        onClick={onConfirm}
+                    >
                         {confirmText}
                     </button>
                 </div>

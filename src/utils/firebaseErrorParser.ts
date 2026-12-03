@@ -1,32 +1,44 @@
-export function parseFirebaseAuthError(error: any): string {
-    const code = error?.code || "";
+interface FirebaseLikeError {
+    code?: unknown;
+}
+
+export function isAuthPopupDismissed(error: unknown): boolean {
+    const code =
+        typeof error === "object" && error !== null && "code" in error
+            ? String((error as FirebaseLikeError).code ?? "")
+            : "";
+    return (
+        code === "auth/popup-closed-by-user" ||
+        code === "auth/cancelled-popup-request"
+    );
+}
+
+export function parseFirebaseAuthError(error: unknown): string {
+    const code =
+        typeof error === "object" && error !== null && "code" in error
+            ? String((error as FirebaseLikeError).code ?? "")
+            : "";
 
     switch (code) {
-        case "auth/invalid-credential":
-            return "Invalid email or password.";
+        case "auth/popup-blocked":
+            return "Sign-in popup was blocked by your browser. Please allow popups for this site and try again.";
 
-        case "auth/user-not-found":
-            return "No account found with this email.";
+        case "auth/unauthorized-domain":
+            return "This domain isn't authorized for Google Sign-In yet. Add it in Firebase Console → Authentication → Settings.";
 
-        case "auth/wrong-password":
-            return "Incorrect password. Please try again.";
+        case "auth/operation-not-allowed":
+            return "Google Sign-In isn't enabled yet. Turn it on in Firebase Console → Authentication → Sign-in method.";
 
-        case "auth/email-already-in-use":
-            return "This email is already registered.";
-
-        case "auth/invalid-email":
-            return "Please enter a valid email address.";
-
-        case "auth/weak-password":
-            return "Password should be at least 6 characters.";
+        case "auth/account-exists-with-different-credential":
+            return "An account already exists with this email using a different sign-in method.";
 
         case "auth/too-many-requests":
-            return "Too many attempts. Please try again later.";
+            return "Too many sign-in attempts. Please wait a moment and try again.";
 
         case "auth/network-request-failed":
-            return "Network error. Check your internet connection.";
+            return "Network error. Check your internet connection and try again.";
 
         default:
-            return "Something went wrong. Please try again.";
+            return "Could not complete Google Sign-In. Please try again.";
     }
 }

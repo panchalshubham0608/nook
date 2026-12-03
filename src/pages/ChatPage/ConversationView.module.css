@@ -1,0 +1,422 @@
+.container {
+    position: relative;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background-color: var(--bg-canvas);
+    background-image: radial-gradient(var(--bg-canvas-dot) 1.25px, transparent 1.25px);
+    background-size: 20px 20px;
+    min-width: 0;
+}
+
+.messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 18px 18px 14px;
+    display: flex;
+    flex-direction: column;
+}
+
+.loadMoreRow {
+    display: flex;
+    justify-content: center;
+    padding: 4px 0 14px;
+}
+
+.loadMoreBtn {
+    border: 1px solid var(--border);
+    background: var(--bg-glass);
+    backdrop-filter: blur(8px);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 14px;
+    border-radius: var(--radius-pill);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    box-shadow: var(--shadow-xs);
+}
+
+.loadMoreBtn:hover:not(:disabled) {
+    background: var(--bg-card);
+    color: var(--accent-text);
+    border-color: var(--accent-soft);
+}
+
+.dateDivider {
+    align-self: center;
+    margin: 14px 0 10px;
+    padding: 4px 13px;
+    border-radius: var(--radius-pill);
+    background: var(--bg-glass);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+    user-select: none;
+    box-shadow: var(--shadow-xs);
+}
+
+.emptyStateWrap {
+    margin: auto;
+    padding: 20px;
+    display: flex;
+    justify-content: center;
+}
+
+.emptyState {
+    text-align: center;
+    max-width: 340px;
+    padding: 28px 24px;
+    border-radius: var(--radius-lg);
+    background: var(--bg-glass);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-sm);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    color: var(--text-secondary);
+}
+
+.emptyTitle {
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.emptyText {
+    font-size: 13px;
+    line-height: 1.55;
+}
+
+.starterChips {
+    margin-top: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+}
+
+.starterChip {
+    border: 1px solid var(--accent-soft);
+    background: var(--accent-softer);
+    color: var(--accent-text);
+    padding: 6px 11px;
+    border-radius: var(--radius-pill);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.starterChip:hover {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #ffffff;
+}
+
+.messageRow {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    padding: 1.5px 6px;
+    border-radius: var(--radius);
+    transition: background 0.14s ease;
+    animation: bubbleIn 0.16s ease;
+}
+
+.rowGapNormal {
+    margin-top: 10px;
+}
+
+.rowGapTight {
+    margin-top: 2px;
+}
+
+.rowSent {
+    justify-content: flex-end;
+}
+
+.rowReceived {
+    justify-content: flex-start;
+}
+
+.selected {
+    background: var(--bg-selected);
+}
+
+.peerAvatarSlot {
+    width: 28px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+}
+
+.peerAvatarMini {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-size: 10px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    user-select: none;
+}
+
+.selectToggle {
+    opacity: 0;
+    width: 24px;
+    height: 24px;
+    margin-bottom: 6px;
+    border-radius: 50%;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    flex-shrink: 0;
+}
+
+.messageRow:hover .selectToggle,
+.selectToggleVisible {
+    opacity: 1;
+}
+
+.selectToggle:hover {
+    color: var(--accent);
+}
+
+.selectToggleActive {
+    color: var(--accent);
+}
+
+.bubble {
+    max-width: min(74%, 560px);
+    padding: 9px 13px 7px;
+    border-radius: 18px;
+    font-size: 14px;
+    line-height: 1.46;
+    word-break: break-word;
+    white-space: pre-wrap;
+    user-select: text;
+}
+
+.bubbleSent {
+    background: var(--bubble-sent-bg);
+    color: var(--bubble-sent-text);
+    box-shadow: var(--bubble-sent-shadow);
+}
+
+.bubbleReceived {
+    background: var(--bubble-received-bg);
+    color: var(--bubble-received-text);
+    border: 1px solid var(--border);
+    box-shadow: var(--bubble-received-shadow);
+}
+
+/* Grouped corner radii */
+.sentSingle {
+    border-bottom-right-radius: 5px;
+}
+
+.sentFirst {
+    border-bottom-right-radius: 6px;
+}
+
+.sentMiddle {
+    border-top-right-radius: 6px;
+    border-bottom-right-radius: 6px;
+}
+
+.sentLast {
+    border-top-right-radius: 6px;
+    border-bottom-right-radius: 5px;
+}
+
+.recvSingle {
+    border-bottom-left-radius: 5px;
+}
+
+.recvFirst {
+    border-bottom-left-radius: 6px;
+}
+
+.recvMiddle {
+    border-top-left-radius: 6px;
+    border-bottom-left-radius: 6px;
+}
+
+.recvLast {
+    border-top-left-radius: 6px;
+    border-bottom-left-radius: 5px;
+}
+
+.messageText {
+    display: block;
+}
+
+.timestamp {
+    display: block;
+    margin-top: 3px;
+    font-size: 10.5px;
+    text-align: right;
+    opacity: 0.78;
+    user-select: none;
+}
+
+.bubbleReceived .timestamp {
+    color: var(--text-muted);
+    opacity: 1;
+}
+
+.scrollBottomBtn {
+    position: absolute;
+    right: 22px;
+    bottom: 84px;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    color: var(--accent-text);
+    box-shadow: var(--shadow-sm);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    z-index: 8;
+    animation: bubbleIn 0.16s ease;
+}
+
+.scrollBottomBtn:hover {
+    background: var(--accent-softer);
+    border-color: var(--accent-soft);
+    transform: translateY(-1px);
+}
+
+.selectionTip {
+    margin: 0 16px 6px;
+    padding: 6px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-glass);
+    border: 1px solid var(--border);
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    text-align: center;
+}
+
+.inputWrapper {
+    flex-shrink: 0;
+    padding: 8px 16px 14px;
+    background: linear-gradient(to top, var(--bg-canvas) 68%, rgba(239, 244, 241, 0));
+}
+
+.composerMetaRow {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 4px;
+    padding-right: 12px;
+}
+
+.charHint {
+    font-size: 11px;
+    color: var(--text-secondary);
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    padding: 1px 8px;
+    border-radius: var(--radius-pill);
+}
+
+.charHintWarn {
+    color: var(--error);
+    border-color: var(--error-border);
+    background: var(--error-bg);
+    font-weight: 600;
+}
+
+.inputContainer {
+    display: flex;
+    align-items: flex-end;
+    border: 1px solid var(--border-strong);
+    border-radius: 26px;
+    padding: 6px 6px 6px 18px;
+    background: var(--bg-card);
+    gap: 8px;
+    box-shadow: var(--shadow-sm);
+    transition: var(--transition);
+}
+
+.inputContainer:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3.5px var(--accent-ring), var(--shadow-sm);
+}
+
+.chatInput {
+    flex: 1;
+    border: none;
+    resize: none;
+    outline: none;
+    font-size: 14px;
+    line-height: 1.45;
+    padding: 8px 0;
+    max-height: 132px;
+    overflow-y: auto;
+    background: transparent;
+}
+
+.chatInput::placeholder {
+    color: var(--text-muted);
+}
+
+.chatInput:focus-visible {
+    outline: none;
+}
+
+.sendBtn {
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    border: none;
+    background: var(--bubble-sent-bg);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    box-shadow: var(--bubble-sent-shadow);
+}
+
+.sendBtn:hover:not(:disabled) {
+    filter: brightness(1.06);
+    transform: scale(1.05);
+}
+
+.sendBtn:active:not(:disabled) {
+    transform: scale(0.95);
+}
+
+.sendBtn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    box-shadow: none;
+}
+
+@keyframes bubbleIn {
+    from {
+        opacity: 0;
+        transform: translateY(4px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}

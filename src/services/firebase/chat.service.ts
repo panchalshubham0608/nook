@@ -1,94 +1,309 @@
 import {
     collection,
-    addDoc,
-    query,
-    orderBy,
-    onSnapshot,
-    serverTimestamp,
-    QueryDocumentSnapshot,
-    limit,
-    getDocs,
-    startAfter,
     doc,
-    deleteDoc,
+    getDoc,
+    getDocs,
+    limit,
+    onSnapshot,
+    orderBy,
+    query,
+    serverTimestamp,
+    setDoc,
+    startAfter,
+    Timestamp,
+    updateDoc,
+    where,
+    writeBatch,
+    type QueryDocumentSnapshot,
+    type Unsubscribe,
 } from "firebase/firestore";
 
-import { auth } from "../../firebase/config";
+import { CHAT_LIMITS, MESSAGE_RETENTION_DAYS } from "../../config/app";
 import { db } from "../../firebase/firestore";
-import { type Message } from "../../types/message";
+import type { Chat } from "../../types/chat";
+import type { Message } from "../../types/message";
+import type { UserProfile } from "../../types/user";
+import { getSelfChatId } from "../../utils/chatIds";
 
-const PAGE_SIZE = 5;
+const MS_PER_DAY = 86_400_000;
 
-const getMessagesCollection = () => {
-    const user = auth.currentUser;
-    if (!user) throw new Error("User not authenticated");
+function computeExpiresAt(): Timestamp | null {
+    if (MESSAGE_RETENTION_DAYS === null || MESSAGE_RETENTION_DAYS <= 0) {
+        return null;
+    }
+    return Timestamp.fromMillis(Date.now() + MESSAGE_RETENTION_DAYS * MS_PER_DAY);
+}
 
-    return collection(db, "users", user.uid, "messages");
-};
+function isMessageExpired(msg: Message, nowMs: number): boolean {
+    if (!msg.expiresAt || typeof msg.expiresAt.toMillis !== "function") {
+        return false;
+    }
+    return msg.expiresAt.toMillis() <= nowMs;
+}
+
+function buildPreviewText(text: string): string {
+    const singleLine = text.replace(/\s+/g, " ").trim();
+    if (singleLine.length <= CHAT_LIMITS.previewMaxLength) {
+        return singleLine;
+    }
+    return `${singleLine.slice(0, CHAT_LIMITS.previewMaxLength - 1)}…`;
+}
+
+function sortChats(chats: Chat[]): Chat[] {
+    return [...chats].sort((a, b) => {
+        if (a.type === "self" && b.type !== "self") return -1;
+        if (b.type === "self" && a.type !== "self") return 1;
+
+        const ta =
+            a.lastMessageAt?.toMillis?.() ?? a.createdAt?.toMillis?.() ?? 0;
+        const tb =
+            b.lastMessageAt?.toMillis?.() ?? b.createdAt?.toMillis?.() ?? 0;
+        return tb - ta;
+    });
+}
+
+export function isChatUnread(chat: Chat, currentUid: string): boolean {
+    if (!chat.lastMessageAt || !chat.lastMessageSenderId) return false;
+    if (chat.lastMessageSenderId === currentUid) return false;
+
+    const lastRead = chat.lastReadAt?.[currentUid];
+    if (!lastRead || typeof lastRead.toMillis !== "function") return true;
+
+    return chat.lastMessageAt.toMillis() > lastRead.toMillis();
+}
 
 export const chatService = {
-    subscribeToMessages(callback: (messages: Message[], lastDoc: QueryDocumentSnapshot | null) => void) {
-        const messagesRef = getMessagesCollection();
-        const q = query(messagesRef, orderBy("createdAt", "desc"), limit(PAGE_SIZE));
+    async ensureSelfChat(profile: UserProfile): Promise<string> {
+        const selfChatId = getSelfChatId(profile.uid);
+        const chatRef = doc(db, "chats", selfChatId);
+        const snap = await getDoc(chatRef);
 
-        return onSnapshot(q, (snapshot) => {
-            const docs = snapshot.docs;
-            const lastDoc = docs[docs.length - 1] || null;
-            const messages: Message[] = docs.map((doc) => ({
-                id: doc.id,
-                ...(doc.data() as Omit<Message, "id">),
-            }));
+        if (!snap.exists()) {
+            await setDoc(chatRef, {
+                type: "self",
+                participants: [profile.uid],
+                participantProfiles: {
+                    [profile.uid]: {
+                        username: profile.username,
+                        displayName: profile.displayName,
+                    },
+                },
+                lastMessageText: null,
+                lastMessageSenderId: null,
+                lastMessageAt: null,
+                lastReadAt: {
+                    [profile.uid]: serverTimestamp(),
+                },
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+            });
+        }
 
-            callback(messages.reverse(), lastDoc);
-        });
+        return selfChatId;
     },
 
-    async loadOlderMessages(
-        lastDoc: QueryDocumentSnapshot
-    ) {
-        const messagesRef = getMessagesCollection();
+    subscribeToChats(
+        uid: string,
+        callback: (chats: Chat[]) => void,
+        onError?: () => void
+    ): Unsubscribe {
+        const q = query(
+            collection(db, "chats"),
+            where("participants", "array-contains", uid)
+        );
 
+        return onSnapshot(
+            q,
+            (snapshot) => {
+                const chats: Chat[] = snapshot.docs.map((snap) => ({
+                    id: snap.id,
+                    ...(snap.data() as Omit<Chat, "id">),
+                }));
+                callback(sortChats(chats));
+            },
+            () => {
+                onError?.();
+            }
+        );
+    },
+
+    subscribeToMessages(
+        chatId: string,
+        callback: (
+            messages: Message[],
+            oldestDoc: QueryDocumentSnapshot | null,
+            hasMore: boolean
+        ) => void,
+        onError?: () => void
+    ): Unsubscribe {
+        const messagesRef = collection(db, "chats", chatId, "messages");
         const q = query(
             messagesRef,
             orderBy("createdAt", "desc"),
-            startAfter(lastDoc),
-            limit(PAGE_SIZE)
+            limit(CHAT_LIMITS.pageSize)
+        );
+
+        return onSnapshot(
+            q,
+            (snapshot) => {
+                const nowMs = Date.now();
+                const docs = snapshot.docs;
+                const oldestDoc = docs[docs.length - 1] ?? null;
+                const hasMore = docs.length === CHAT_LIMITS.pageSize;
+
+                const messages: Message[] = docs
+                    .map((snap) => ({
+                        id: snap.id,
+                        ...(snap.data() as Omit<Message, "id">),
+                    }))
+                    .filter((msg) => !isMessageExpired(msg, nowMs))
+                    .reverse();
+
+                callback(messages, oldestDoc, hasMore);
+            },
+            () => {
+                onError?.();
+            }
+        );
+    },
+
+    async loadOlderMessages(
+        chatId: string,
+        cursor: QueryDocumentSnapshot
+    ): Promise<{
+        messages: Message[];
+        oldestDoc: QueryDocumentSnapshot | null;
+        hasMore: boolean;
+    }> {
+        const messagesRef = collection(db, "chats", chatId, "messages");
+        const q = query(
+            messagesRef,
+            orderBy("createdAt", "desc"),
+            startAfter(cursor),
+            limit(CHAT_LIMITS.pageSize)
         );
 
         const snapshot = await getDocs(q);
-
+        const nowMs = Date.now();
         const docs = snapshot.docs;
+        const oldestDoc = docs[docs.length - 1] ?? null;
+        const hasMore = docs.length === CHAT_LIMITS.pageSize;
 
-        const messages: Message[] = docs.map((doc) => ({
-            id: doc.id,
-            ...(doc.data() as Omit<Message, "id">),
-        }));
+        const messages: Message[] = docs
+            .map((snap) => ({
+                id: snap.id,
+                ...(snap.data() as Omit<Message, "id">),
+            }))
+            .filter((msg) => !isMessageExpired(msg, nowMs))
+            .reverse();
 
-        const newLastDoc = docs[docs.length - 1] || null;
-
-        return {
-            messages: messages.reverse(),
-            lastDoc: newLastDoc,
-        };
+        return { messages, oldestDoc, hasMore };
     },
 
-    async sendTextMessage(text: string) {
-        if (!text.trim()) return;
-        const messagesRef = getMessagesCollection();
+    async sendTextMessage(
+        chatId: string,
+        rawText: string,
+        senderId: string
+    ): Promise<void> {
+        const text = rawText.trim();
+        if (!text) return;
 
-        await addDoc(messagesRef, {
+        if (text.length > CHAT_LIMITS.maxMessageLength) {
+            throw new Error(
+                `Message cannot exceed ${CHAT_LIMITS.maxMessageLength} characters.`
+            );
+        }
+
+        const chatRef = doc(db, "chats", chatId);
+        const messageRef = doc(collection(db, "chats", chatId, "messages"));
+
+        const batch = writeBatch(db);
+        batch.set(messageRef, {
             type: "text",
             text,
+            senderId,
             createdAt: serverTimestamp(),
+            expiresAt: computeExpiresAt(),
+        });
+        batch.update(chatRef, {
+            lastMessageText: buildPreviewText(text),
+            lastMessageSenderId: senderId,
+            lastMessageAt: serverTimestamp(),
+            [`lastReadAt.${senderId}`]: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+        });
+
+        await batch.commit();
+    },
+
+    async markChatAsRead(chatId: string, uid: string): Promise<void> {
+        await updateDoc(doc(db, "chats", chatId), {
+            [`lastReadAt.${uid}`]: serverTimestamp(),
         });
     },
 
-    async deleteMessages(ids: string[]) {
-        const messagesCollection = getMessagesCollection();
-        const deletions = ids.map((id) =>
-            deleteDoc(doc(messagesCollection, id))
-        );
+    async deleteMessages(chatId: string, ids: string[]): Promise<void> {
+        if (ids.length === 0) return;
 
-        await Promise.all(deletions);
+        const messagesRef = collection(db, "chats", chatId, "messages");
+        const batch = writeBatch(db);
+        ids.forEach((id) => {
+            batch.delete(doc(messagesRef, id));
+        });
+        await batch.commit();
+
+        // Refresh sidebar preview from the latest remaining message.
+        const latestQuery = query(
+            messagesRef,
+            orderBy("createdAt", "desc"),
+            limit(1)
+        );
+        const latestSnap = await getDocs(latestQuery);
+        const chatRef = doc(db, "chats", chatId);
+
+        if (latestSnap.empty) {
+            await updateDoc(chatRef, {
+                lastMessageText: null,
+                lastMessageSenderId: null,
+                lastMessageAt: null,
+                updatedAt: serverTimestamp(),
+            });
+            return;
+        }
+
+        const latest = latestSnap.docs[0].data() as Omit<Message, "id">;
+        await updateDoc(chatRef, {
+            lastMessageText: buildPreviewText(latest.text),
+            lastMessageSenderId: latest.senderId,
+            lastMessageAt: latest.createdAt ?? serverTimestamp(),
+            updatedAt: serverTimestamp(),
+        });
+    },
+
+    /**
+     * Spark-tier opportunistic cleanup for expired messages.
+     * No-op while MESSAGE_RETENTION_DAYS is null.
+     * Range query on Timestamp ignores documents where expiresAt is null.
+     */
+    async purgeExpiredMessages(chatId: string): Promise<number> {
+        if (MESSAGE_RETENTION_DAYS === null || MESSAGE_RETENTION_DAYS <= 0) {
+            return 0;
+        }
+
+        const messagesRef = collection(db, "chats", chatId, "messages");
+        const expiredQuery = query(
+            messagesRef,
+            where("expiresAt", "<=", Timestamp.now()),
+            limit(CHAT_LIMITS.expiredPurgeBatchSize)
+        );
+        const snap = await getDocs(expiredQuery);
+        if (snap.empty) return 0;
+
+        const batch = writeBatch(db);
+        snap.docs.forEach((docSnap) => {
+            batch.delete(docSnap.ref);
+        });
+        await batch.commit();
+        return snap.size;
     },
 };

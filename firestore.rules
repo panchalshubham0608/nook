@@ -1,0 +1,366 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- Helpers ----------
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidUsername(name) {
+      return name is string && name.matches('^[a-z0-9_]{3,20}$');
+    }
+
+    function isValidDisplayName(name) {
+      return name is string
+        && name.trim().size() >= 1
+        && name.size() <= 40;
+    }
+
+    function isValidProfileMap(profile) {
+      return profile is map
+        && profile.keys().hasOnly(['username', 'displayName'])
+        && profile.keys().hasAll(['username', 'displayName'])
+        && isValidUsername(profile.username)
+        && isValidDisplayName(profile.displayName);
+    }
+
+    // Standard Firebase Auth UIDs are alphanumeric and do not contain '_'.
+    function isUidInPairId(pairId, uid) {
+      return pairId.split('_').size() == 2
+        && (pairId.split('_')[0] == uid || pairId.split('_')[1] == uid);
+    }
+
+    function isUidInDmChatId(chatId, uid) {
+      return chatId.split('_').size() == 3
+        && chatId.split('_')[0] == 'dm'
+        && (chatId.split('_')[1] == uid || chatId.split('_')[2] == uid);
+    }
+
+    function isChatParticipant(chatId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/chats/$(chatId))
+        && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
+    }
+
+    // ---------- User Profiles (No PII / No email stored) ----------
+
+    match /users/{uid} {
+      // Single-doc lookup allowed for signed-in users; listing/scraping denied.
+      allow get: if isSignedIn();
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly([
+          'uid',
+          'username',
+          'displayName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'uid',
+          'username',
+          'displayName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.uid == uid
+        && isValidUsername(request.resource.data.username)
+        && isValidDisplayName(request.resource.data.displayName)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        // Ensure the claimed username is atomically reserved by this user.
+        && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.username)).data.uid == uid;
+
+      allow update: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName',
+          'updatedAt'
+        ])
+        && isValidDisplayName(request.resource.data.displayName)
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // ---------- Unique Username Reservations ----------
+
+    match /usernames/{username} {
+      // Exact lookup only; directory enumeration denied.
+      allow get: if isSignedIn();
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidUsername(username)
+        && !exists(/databases/$(database)/documents/usernames/$(username))
+        && request.resource.data.keys().hasOnly(['uid', 'createdAt'])
+        && request.resource.data.keys().hasAll(['uid', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isSignedIn()
+        && resource.data.uid == request.auth.uid;
+    }
+
+    // ---------- 1-on-1 Chat Requests (pairId = sorted uid1_uid2) ----------
+
+    match /chatRequests/{pairId} {
+      // Allow get even when non-existent so callers can check request status before creating.
+      allow get: if isSignedIn() && isUidInPairId(pairId, request.auth.uid);
+
+      // Explicitly checks fromUid / toUid so Firestore static query validation succeeds.
+      allow list: if isSignedIn()
+        && (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly([
+          'participants',
+          'fromUid',
+          'toUid',
+          'fromUsername',
+          'fromDisplayName',
+          'toUsername',
+          'toDisplayName',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'participants',
+          'fromUid',
+          'toUid',
+          'fromUsername',
+          'fromDisplayName',
+          'toUsername',
+          'toDisplayName',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.fromUid == request.auth.uid
+        && request.resource.data.toUid is string
+        && request.resource.data.toUid != request.auth.uid
+        && request.resource.data.participants is list
+        && request.resource.data.participants.size() == 2
+        && request.resource.data.participants[0] is string
+        && request.resource.data.participants[1] is string
+        && request.resource.data.participants[0] < request.resource.data.participants[1]
+        && pairId == request.resource.data.participants[0] + '_' + request.resource.data.participants[1]
+        && request.resource.data.fromUid in request.resource.data.participants
+        && request.resource.data.toUid in request.resource.data.participants
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        // Verify profiles match authoritative user documents (prevents spoofing).
+        && exists(/databases/$(database)/documents/users/$(request.resource.data.fromUid))
+        && exists(/databases/$(database)/documents/users/$(request.resource.data.toUid))
+        && request.resource.data.fromUsername == get(/databases/$(database)/documents/users/$(request.resource.data.fromUid)).data.username
+        && request.resource.data.fromDisplayName == get(/databases/$(database)/documents/users/$(request.resource.data.fromUid)).data.displayName
+        && request.resource.data.toUsername == get(/databases/$(database)/documents/users/$(request.resource.data.toUid)).data.username
+        && request.resource.data.toDisplayName == get(/databases/$(database)/documents/users/$(request.resource.data.toUid)).data.displayName;
+
+      // Only the recipient can accept or decline a pending request.
+      allow update: if isSignedIn()
+        && resource.data.toUid == request.auth.uid
+        && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && request.resource.data.status in ['accepted', 'declined']
+        && request.resource.data.updatedAt == request.time;
+
+      // Sender can cancel a pending request; recipient can clear a previously declined request.
+      allow delete: if isSignedIn()
+        && (
+          (resource.data.status == 'pending' && resource.data.fromUid == request.auth.uid)
+          || (resource.data.status == 'declined' && resource.data.toUid == request.auth.uid)
+        );
+    }
+
+    function isMatchingRequestProfiles(profiles, reqData) {
+      return profiles[reqData.fromUid].username == reqData.fromUsername
+        && profiles[reqData.fromUid].displayName == reqData.fromDisplayName
+        && profiles[reqData.toUid].username == reqData.toUsername
+        && profiles[reqData.toUid].displayName == reqData.toDisplayName;
+    }
+
+    // ---------- Chats (self_{uid} and dm_{uid1}_{uid2}) ----------
+
+    match /chats/{chatId} {
+      allow get: if isSignedIn()
+        && (
+          chatId == 'self_' + request.auth.uid
+          || isUidInDmChatId(chatId, request.auth.uid)
+          || (resource != null && request.auth.uid in resource.data.participants)
+        );
+
+      allow list: if isSignedIn()
+        && request.auth.uid in resource.data.participants;
+
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly([
+          'type',
+          'participants',
+          'participantProfiles',
+          'lastMessageText',
+          'lastMessageSenderId',
+          'lastMessageAt',
+          'lastReadAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'type',
+          'participants',
+          'participantProfiles',
+          'lastMessageText',
+          'lastMessageSenderId',
+          'lastMessageAt',
+          'lastReadAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.lastMessageText == null
+        && request.resource.data.lastMessageSenderId == null
+        && request.resource.data.lastMessageAt == null
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.participantProfiles is map
+        && request.resource.data.lastReadAt is map
+        && request.resource.data.lastReadAt.keys().hasOnly([request.auth.uid])
+        && request.resource.data.lastReadAt[request.auth.uid] == request.time
+        && (
+          // Self-chat creation
+          (
+            chatId == 'self_' + request.auth.uid
+            && request.resource.data.type == 'self'
+            && request.resource.data.participants == [request.auth.uid]
+            && request.resource.data.participantProfiles.keys().hasOnly([request.auth.uid])
+            && request.resource.data.participantProfiles.keys().hasAll([request.auth.uid])
+            && isValidProfileMap(request.resource.data.participantProfiles[request.auth.uid])
+            && request.resource.data.participantProfiles[request.auth.uid].username == getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.username
+            && request.resource.data.participantProfiles[request.auth.uid].displayName == getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.displayName
+          )
+          ||
+          // 1-on-1 DM creation (must accompany recipient accepting a pending chatRequest)
+          (
+            chatId.split('_').size() == 3
+            && chatId.split('_')[0] == 'dm'
+            && request.resource.data.type == 'dm'
+            && request.resource.data.participants == [chatId.split('_')[1], chatId.split('_')[2]]
+            && request.resource.data.participants[0] < request.resource.data.participants[1]
+            && request.auth.uid in request.resource.data.participants
+            && request.resource.data.participantProfiles.keys().hasOnly(request.resource.data.participants)
+            && request.resource.data.participantProfiles.keys().hasAll(request.resource.data.participants)
+            && isValidProfileMap(request.resource.data.participantProfiles[request.resource.data.participants[0]])
+            && isValidProfileMap(request.resource.data.participantProfiles[request.resource.data.participants[1]])
+            && exists(/databases/$(database)/documents/chatRequests/$(chatId.split('_')[1] + '_' + chatId.split('_')[2]))
+            && get(/databases/$(database)/documents/chatRequests/$(chatId.split('_')[1] + '_' + chatId.split('_')[2])).data.status == 'pending'
+            && get(/databases/$(database)/documents/chatRequests/$(chatId.split('_')[1] + '_' + chatId.split('_')[2])).data.toUid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/chatRequests/$(chatId.split('_')[1] + '_' + chatId.split('_')[2])).data.status == 'accepted'
+            && isMatchingRequestProfiles(
+              request.resource.data.participantProfiles,
+              get(/databases/$(database)/documents/chatRequests/$(chatId.split('_')[1] + '_' + chatId.split('_')[2])).data
+            )
+          )
+        );
+
+      allow update: if isSignedIn()
+        && request.auth.uid in resource.data.participants
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'lastMessageText',
+          'lastMessageSenderId',
+          'lastMessageAt',
+          'lastReadAt',
+          'updatedAt'
+        ])
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastReadAt'])
+          || (
+            request.resource.data.lastReadAt is map
+            && request.resource.data.lastReadAt.diff(resource.data.lastReadAt).affectedKeys().hasOnly([request.auth.uid])
+            && request.resource.data.lastReadAt[request.auth.uid] == request.time
+          )
+        )
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastMessageText'])
+          || request.resource.data.lastMessageText == null
+          || (request.resource.data.lastMessageText is string && request.resource.data.lastMessageText.size() <= 120)
+        )
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastMessageSenderId'])
+          || request.resource.data.lastMessageSenderId == null
+          || request.resource.data.lastMessageSenderId in resource.data.participants
+        )
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastMessageAt'])
+          || request.resource.data.lastMessageAt == null
+          || request.resource.data.lastMessageAt is timestamp
+        )
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['updatedAt'])
+          || request.resource.data.updatedAt == request.time
+        );
+
+      allow delete: if false;
+
+      // ---------- Messages Subcollection ----------
+
+      match /messages/{messageId} {
+        allow read: if isChatParticipant(chatId);
+
+        allow create: if isChatParticipant(chatId)
+          && request.resource.data.keys().hasOnly([
+            'type',
+            'text',
+            'senderId',
+            'createdAt',
+            'expiresAt'
+          ])
+          && request.resource.data.keys().hasAll([
+            'type',
+            'text',
+            'senderId',
+            'createdAt',
+            'expiresAt'
+          ])
+          && request.resource.data.type == 'text'
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.trim().size() >= 1
+          && request.resource.data.text.size() <= 4000
+          && request.resource.data.createdAt == request.time
+          && (
+            request.resource.data.expiresAt == null
+            || (
+              request.resource.data.expiresAt is timestamp
+              && request.resource.data.expiresAt > request.time
+            )
+          );
+
+        allow update: if false;
+
+        // Participants can delete their own messages, or purge expired messages once retention passes.
+        allow delete: if isChatParticipant(chatId)
+          && (
+            resource.data.senderId == request.auth.uid
+            || (
+              resource.data.expiresAt is timestamp
+              && resource.data.expiresAt <= request.time
+            )
+          );
+      }
+    }
+
+    // ---------- Deny Everything Else ----------
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
