@@ -40,37 +40,43 @@ function productionCspPlugin(): Plugin {
   };
 }
 
+const rawBase = process.env.VITE_BASE_PATH?.trim() || "/nook/";
+const normalizedBase = rawBase.replace(/^\/+|\/+$/g, "");
+const BASE_PATH = normalizedBase ? `/${normalizedBase}/` : "/";
+
 export default defineConfig({
-  base: "/nook/",
+  base: BASE_PATH,
   plugins: [
     react(),
     productionCspPlugin(),
     VitePWA({
       registerType: "autoUpdate",
       manifest: {
+        id: BASE_PATH,
         name: "Nook",
         short_name: "Nook",
         description: "Your quiet space for 1-on-1 chats & notes to self",
         theme_color: "#0d9488",
         background_color: "#eff4f1",
         display: "standalone",
-        start_url: "/nook/",
+        scope: BASE_PATH,
+        start_url: BASE_PATH,
         icons: [
           {
-            src: "/nook/logo-192.png",
+            src: `${BASE_PATH}logo-192.png`,
             sizes: "192x192",
             type: "image/png",
           },
           {
-            src: "/nook/logo.png",
+            src: `${BASE_PATH}logo.png`,
             sizes: "512x512",
             type: "image/png",
           },
           {
-            src: "/nook/logo.png",
+            src: `${BASE_PATH}logo.png`,
             sizes: "512x512",
             type: "image/png",
-            purpose: "any maskable",
+            purpose: "maskable",
           },
         ],
       },
