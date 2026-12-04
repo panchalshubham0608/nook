@@ -365,6 +365,7 @@ service cloud.firestore {
           'lastMessageSenderId',
           'lastMessageAt',
           'lastReadAt',
+          'archivedBy',
           'updatedAt'
         ])
         && (
@@ -373,6 +374,25 @@ service cloud.firestore {
             request.resource.data.lastReadAt is map
             && request.resource.data.lastReadAt.diff(resource.data.lastReadAt).affectedKeys().hasOnly([request.auth.uid])
             && request.resource.data.lastReadAt[request.auth.uid] == request.time
+          )
+        )
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['archivedBy'])
+          || (
+            resource.data.type == 'dm'
+            && request.resource.data.archivedBy is map
+            && (
+              (
+                !resource.data.keys().hasAny(['archivedBy'])
+                && request.resource.data.archivedBy.keys().hasOnly([request.auth.uid])
+              )
+              || (
+                resource.data.keys().hasAny(['archivedBy'])
+                && resource.data.archivedBy is map
+                && request.resource.data.archivedBy.diff(resource.data.archivedBy).affectedKeys().hasOnly([request.auth.uid])
+              )
+            )
+            && request.resource.data.archivedBy[request.auth.uid] is bool
           )
         )
         && (

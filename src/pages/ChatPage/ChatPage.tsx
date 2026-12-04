@@ -11,7 +11,11 @@ import type { Chat, ChatRequest } from "../../types/chat";
 import type { AppNotification, NotificationType } from "../../types/notification";
 import type { UserProfile } from "../../types/user";
 import { authService } from "../../services/firebase/auth.service";
-import { chatService, isChatUnread } from "../../services/firebase/chat.service";
+import {
+    chatService,
+    isChatArchived,
+    isChatUnread,
+} from "../../services/firebase/chat.service";
 import { notificationService } from "../../services/firebase/notification.service";
 import { requestService } from "../../services/firebase/request.service";
 import {
@@ -142,6 +146,7 @@ export default function ChatPage({ currentUser }: ChatPageProps) {
 
                     if (
                         c.type !== "dm" ||
+                        isChatArchived(c, currentUser.uid) ||
                         nextMs <= prevMs ||
                         !c.lastMessageSenderId ||
                         c.lastMessageSenderId === currentUser.uid
@@ -272,10 +277,12 @@ export default function ChatPage({ currentUser }: ChatPageProps) {
         };
     }, [currentUser.uid, showToast]);
 
-    // Update browser tab title with live unread count (chats + activity notifications).
+    // Update browser tab title with live unread count (active chats + activity notifications).
     const totalUnreadCount = useMemo(() => {
-        const unreadChats = chats.filter((c) =>
-            isChatUnread(c, currentUser.uid)
+        const unreadChats = chats.filter(
+            (c) =>
+                !isChatArchived(c, currentUser.uid) &&
+                isChatUnread(c, currentUser.uid)
         ).length;
         const unreadNotifs = notifications.filter((n) => !n.read).length;
         return unreadChats + unreadNotifs;
@@ -384,9 +391,51 @@ export default function ChatPage({ currentUser }: ChatPageProps) {
     };
 
     const handleSelectChat = (chatId: string) => {
+        const target = chats.find((c) => c.id === chatId);
+        const keepArchivedView =
+            sidebarTab === "archived" &&
+            target !== undefined &&
+            isChatArchived(target, currentUser.uid);
+
         setActiveChatId(chatId);
-        setSidebarTab("chats");
+        if (!keepArchivedView) {
+            setSidebarTab("chats");
+        }
         setMobileShowChat(true);
+    };
+
+    const handleToggleArchive = async (chat: Chat, archived: boolean) => {
+        if (chat.type !== "dm") return;
+
+        const peerUid = chat.participants.find((id) => id !== currentUser.uid);
+        const peerName =
+            (peerUid ? chat.participantProfiles?.[peerUid]?.displayName : null) ??
+            "chat";
+
+        try {
+            await chatService.setChatArchived(
+                chat.id,
+                currentUser.uid,
+                archived
+            );
+
+            if (archived) {
+                if (activeChatId === chat.id) {
+                    setActiveChatId(getSelfChatId(currentUser.uid));
+                    setMobileShowChat(false);
+                }
+                showToast(`Archived chat with ${peerName}`, "info");
+            } else {
+                showToast(`Moved ${peerName} back to Chats`, "success");
+            }
+        } catch {
+            showToast(
+                archived
+                    ? "Failed to archive chat."
+                    : "Failed to unarchive chat.",
+                "error"
+            );
+        }
     };
 
     const handleCopyHandle = async () => {
@@ -539,6 +588,7 @@ export default function ChatPage({ currentUser }: ChatPageProps) {
                             chat={activeChat}
                             currentUser={currentUser}
                             onBack={() => setMobileShowChat(false)}
+                            onToggleArchive={handleToggleArchive}
                             onShowToast={showToast}
                         />
                     ) : (

@@ -12,6 +12,7 @@ export interface Chat {
     lastMessageSenderId: string | null;
     lastMessageAt: Timestamp | null;
     lastReadAt: Record<string, Timestamp | undefined>;
+    archivedBy?: Record<string, boolean | undefined>;
     createdAt?: Timestamp;
     updatedAt?: Timestamp;
 }

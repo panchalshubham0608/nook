@@ -72,6 +72,11 @@ export function isChatUnread(chat: Chat, currentUid: string): boolean {
     return chat.lastMessageAt.toMillis() > lastRead.toMillis();
 }
 
+export function isChatArchived(chat: Chat, currentUid: string): boolean {
+    if (chat.type !== "dm") return false;
+    return chat.archivedBy?.[currentUid] === true;
+}
+
 export const chatService = {
     async ensureSelfChat(profile: UserProfile): Promise<string> {
         const selfChatId = getSelfChatId(profile.uid);
@@ -257,6 +262,16 @@ export const chatService = {
     async markChatAsRead(chatId: string, uid: string): Promise<void> {
         await updateDoc(doc(db, "chats", chatId), {
             [`lastReadAt.${uid}`]: serverTimestamp(),
+        });
+    },
+
+    async setChatArchived(
+        chatId: string,
+        uid: string,
+        archived: boolean
+    ): Promise<void> {
+        await updateDoc(doc(db, "chats", chatId), {
+            [`archivedBy.${uid}`]: archived,
         });
     },
 

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import styles from "./ChatSidebar.module.css";
 import Logo from "../../assets/logo.png";
 import Avatar from "../../components/Avatar";
@@ -8,14 +8,17 @@ import { APP_CONFIG } from "../../config/app";
 import type { Chat, ChatRequest } from "../../types/chat";
 import type { AppNotification } from "../../types/notification";
 import type { UserProfile } from "../../types/user";
-import { isChatUnread } from "../../services/firebase/chat.service";
+import {
+    isChatArchived,
+    isChatUnread,
+} from "../../services/firebase/chat.service";
 import type {
     AlertPreferences,
     BrowserNotificationPermission,
 } from "../../utils/browserAlerts";
 import { formatSidebarTime } from "../../utils/formatTime";
 
-export type SidebarTab = "chats" | "requests" | "notifications";
+export type SidebarTab = "chats" | "requests" | "notifications" | "archived";
 
 interface ChatSidebarProps {
     currentUser: UserProfile;
@@ -52,6 +55,21 @@ function getPeerProfile(chat: Chat, currentUid: string) {
     };
 }
 
+function matchesChatFilter(
+    chat: Chat,
+    currentUid: string,
+    normalizedFilter: string
+): boolean {
+    const peer = getPeerProfile(chat, currentUid);
+    const nameMatch =
+        peer?.displayName.toLowerCase().includes(normalizedFilter) ?? false;
+    const handleMatch =
+        peer?.username.toLowerCase().includes(normalizedFilter) ?? false;
+    const previewMatch =
+        chat.lastMessageText?.toLowerCase().includes(normalizedFilter) ?? false;
+    return nameMatch || handleMatch || previewMatch;
+}
+
 export default function ChatSidebar({
     currentUser,
     chats,
@@ -76,12 +94,58 @@ export default function ChatSidebar({
     onRequestLogout,
 }: ChatSidebarProps) {
     const [filterText, setFilterText] = useState("");
+    const [menuOpen, setMenuOpen] = useState(false);
+
+    const footerMenuRef = useRef<HTMLDivElement>(null);
+
     const normalizedFilter = filterText.trim().toLowerCase().replace(/^@+/, "");
+
+    useEffect(() => {
+        if (!menuOpen) return;
+
+        const handlePointerDown = (e: MouseEvent) => {
+            if (
+                footerMenuRef.current &&
+                !footerMenuRef.current.contains(e.target as Node)
+            ) {
+                setMenuOpen(false);
+            }
+        };
+
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape") {
+                setMenuOpen(false);
+            }
+        };
+
+        document.addEventListener("mousedown", handlePointerDown);
+        window.addEventListener("keydown", handleKeyDown);
+        return () => {
+            document.removeEventListener("mousedown", handlePointerDown);
+            window.removeEventListener("keydown", handleKeyDown);
+        };
+    }, [menuOpen]);
 
     const selfChat = chats.find((c) => c.type === "self");
     const dmChats = useMemo(
         () => chats.filter((c) => c.type === "dm"),
         [chats]
+    );
+
+    const activeDms = useMemo(
+        () => dmChats.filter((c) => !isChatArchived(c, currentUser.uid)),
+        [dmChats, currentUser.uid]
+    );
+
+    const archivedDms = useMemo(
+        () => dmChats.filter((c) => isChatArchived(c, currentUser.uid)),
+        [dmChats, currentUser.uid]
+    );
+
+    const archivedUnreadCount = useMemo(
+        () =>
+            archivedDms.filter((c) => isChatUnread(c, currentUser.uid)).length,
+        [archivedDms, currentUser.uid]
     );
 
     const showSelfChat = useMemo(() => {
@@ -95,22 +159,19 @@ export default function ChatSidebar({
         );
     }, [selfChat, normalizedFilter]);
 
-    const filteredDms = useMemo(() => {
-        if (!normalizedFilter) return dmChats;
-        return dmChats.filter((chat) => {
-            const peer = getPeerProfile(chat, currentUser.uid);
-            const nameMatch =
-                peer?.displayName.toLowerCase().includes(normalizedFilter) ??
-                false;
-            const handleMatch =
-                peer?.username.toLowerCase().includes(normalizedFilter) ??
-                false;
-            const previewMatch =
-                chat.lastMessageText?.toLowerCase().includes(normalizedFilter) ??
-                false;
-            return nameMatch || handleMatch || previewMatch;
-        });
-    }, [dmChats, normalizedFilter, currentUser.uid]);
+    const filteredActiveDms = useMemo(() => {
+        if (!normalizedFilter) return activeDms;
+        return activeDms.filter((chat) =>
+            matchesChatFilter(chat, currentUser.uid, normalizedFilter)
+        );
+    }, [activeDms, normalizedFilter, currentUser.uid]);
+
+    const filteredArchivedDms = useMemo(() => {
+        if (!normalizedFilter) return [];
+        return archivedDms.filter((chat) =>
+            matchesChatFilter(chat, currentUser.uid, normalizedFilter)
+        );
+    }, [archivedDms, normalizedFilter, currentUser.uid]);
 
     const totalPending = incomingRequests.length;
     const unreadNotifications = useMemo(
@@ -118,6 +179,7 @@ export default function ChatSidebar({
         [notifications]
     );
     const isNotificationsOpen = activeTab === "notifications";
+    const isArchivedOpen = activeTab === "archived";
 
     const renderChatRow = (chat: Chat) => {
         const isSelf = chat.type === "self";
@@ -264,6 +326,59 @@ export default function ChatSidebar({
                     onDismiss={onDismissNotification}
                     onClearAll={onClearAllNotifications}
                 />
+            ) : isArchivedOpen ? (
+                <div className={styles.archivedPanel}>
+                    <div className={styles.panelHeader}>
+                        <div className={styles.panelHeaderLeft}>
+                            <button
+                                type="button"
+                                className={styles.panelBackBtn}
+                                onClick={() => onTabChange("chats")}
+                                aria-label="Back to chats"
+                                title="Back to chats"
+                            >
+                                <i
+                                    className="fa-solid fa-arrow-left"
+                                    aria-hidden="true"
+                                />
+                            </button>
+                            <h2 className={styles.panelHeading}>Archived</h2>
+                            {archivedDms.length > 0 && (
+                                <span className={styles.panelCountPill}>
+                                    {archivedDms.length}
+                                </span>
+                            )}
+                        </div>
+                    </div>
+
+                    {archivedDms.length > 0 ? (
+                        <div className={styles.archivedList}>
+                            <p className={styles.archivedNote}>
+                                Archived chats stay muted and tucked away from
+                                your main list. Open a chat and use{" "}
+                                <strong>⋮</strong> to unarchive it.
+                            </p>
+                            {archivedDms.map(renderChatRow)}
+                        </div>
+                    ) : (
+                        <div className={styles.archivedEmpty}>
+                            <span
+                                className={styles.archivedEmptyIcon}
+                                aria-hidden="true"
+                            >
+                                <i className="fa-solid fa-box-archive" />
+                            </span>
+                            <p className={styles.archivedEmptyTitle}>
+                                No archived chats
+                            </p>
+                            <p className={styles.archivedEmptyText}>
+                                Open any direct message and tap{" "}
+                                <strong>⋮</strong> in the top-right corner to
+                                archive it and silence its alerts.
+                            </p>
+                        </div>
+                    )}
+                </div>
             ) : (
                 <>
                     {activeTab === "chats" && (
@@ -338,39 +453,120 @@ export default function ChatSidebar({
                                 selfChat &&
                                 renderChatRow(selfChat)}
 
-                            {filteredDms.length > 0 ? (
+                            {!normalizedFilter && archivedDms.length > 0 && (
+                                <button
+                                    type="button"
+                                    className={styles.archivedEntry}
+                                    onClick={() => onTabChange("archived")}
+                                    aria-label={
+                                        archivedUnreadCount > 0
+                                            ? `Open archived chats (${archivedDms.length} chats, ${archivedUnreadCount} unread)`
+                                            : `Open archived chats (${archivedDms.length})`
+                                    }
+                                >
+                                    <span className={styles.archivedEntryLeft}>
+                                        <span
+                                            className={styles.archivedEntryIcon}
+                                            aria-hidden="true"
+                                        >
+                                            <i className="fa-solid fa-box-archive" />
+                                        </span>
+                                        <span
+                                            className={
+                                                styles.archivedEntryLabel
+                                            }
+                                        >
+                                            Archived
+                                        </span>
+                                    </span>
+                                    <span
+                                        className={styles.archivedEntryRight}
+                                    >
+                                        <span
+                                            className={`${styles.archivedEntryCount} ${archivedUnreadCount > 0 ? styles.archivedEntryCountUnread : ""}`}
+                                        >
+                                            {archivedDms.length}
+                                        </span>
+                                        <i
+                                            className={`fa-solid fa-chevron-right ${styles.archivedEntryChevron}`}
+                                            aria-hidden="true"
+                                        />
+                                    </span>
+                                </button>
+                            )}
+
+                            {filteredActiveDms.length > 0 && (
                                 <>
                                     <div className={styles.sectionLabel}>
                                         <span>Direct Messages</span>
-                                        <span>{filteredDms.length}</span>
+                                        <span>{filteredActiveDms.length}</span>
                                     </div>
-                                    {filteredDms.map(renderChatRow)}
+                                    {filteredActiveDms.map(renderChatRow)}
                                 </>
-                            ) : normalizedFilter ? (
-                                !showSelfChat && (
-                                    <p className={styles.noMatches}>
-                                        No chats match &ldquo;
-                                        {filterText.trim()}&rdquo;.
-                                    </p>
-                                )
-                            ) : (
-                                <div className={styles.dmHint}>
-                                    <p className={styles.dmHintText}>
-                                        Share{" "}
-                                        <strong>@{currentUser.username}</strong>{" "}
-                                        with a friend or look them up to start a
-                                        cozy 1-on-1 chat.
-                                    </p>
-                                    <button
-                                        type="button"
-                                        className={styles.dmHintBtn}
-                                        onClick={onOpenNewChat}
-                                    >
-                                        <i className="fa-solid fa-user-plus" />
-                                        Find by @username
-                                    </button>
-                                </div>
                             )}
+
+                            {filteredArchivedDms.length > 0 && (
+                                <>
+                                    <div className={styles.sectionLabel}>
+                                        <span>Archived</span>
+                                        <span>
+                                            {filteredArchivedDms.length}
+                                        </span>
+                                    </div>
+                                    {filteredArchivedDms.map(renderChatRow)}
+                                </>
+                            )}
+
+                            {filteredActiveDms.length === 0 &&
+                                filteredArchivedDms.length === 0 &&
+                                (normalizedFilter ? (
+                                    !showSelfChat && (
+                                        <p className={styles.noMatches}>
+                                            No chats match &ldquo;
+                                            {filterText.trim()}&rdquo;.
+                                        </p>
+                                    )
+                                ) : archivedDms.length > 0 ? (
+                                    <div className={styles.dmHint}>
+                                        <p className={styles.dmHintText}>
+                                            Inbox zero — all your direct
+                                            messages are tucked away in{" "}
+                                            <strong>Archived</strong>.
+                                        </p>
+                                        <button
+                                            type="button"
+                                            className={styles.dmHintBtn}
+                                            onClick={() =>
+                                                onTabChange("archived")
+                                            }
+                                        >
+                                            <i
+                                                className="fa-solid fa-box-archive"
+                                                aria-hidden="true"
+                                            />
+                                            View archived ({archivedDms.length})
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <div className={styles.dmHint}>
+                                        <p className={styles.dmHintText}>
+                                            Share{" "}
+                                            <strong>
+                                                @{currentUser.username}
+                                            </strong>{" "}
+                                            with a friend or look them up to
+                                            start a cozy 1-on-1 chat.
+                                        </p>
+                                        <button
+                                            type="button"
+                                            className={styles.dmHintBtn}
+                                            onClick={onOpenNewChat}
+                                        >
+                                            <i className="fa-solid fa-user-plus" />
+                                            Find by @username
+                                        </button>
+                                    </div>
+                                ))}
                         </div>
                     ) : (
                         <RequestsPanel
@@ -413,19 +609,148 @@ export default function ChatSidebar({
                         </button>
                     </div>
                 </div>
-                <button
-                    type="button"
-                    className={styles.logoutBtn}
-                    onClick={onRequestLogout}
-                    title="Log out"
-                    aria-label="Log out"
-                >
-                    <i
-                        className="fa-solid fa-right-from-bracket"
-                        aria-hidden="true"
-                    />
-                    <span>Log out</span>
-                </button>
+
+                <div className={styles.footerMenuAnchor} ref={footerMenuRef}>
+                    {menuOpen && (
+                        <div
+                            className={styles.footerMenuPopover}
+                            role="menu"
+                            aria-label="Account and app menu"
+                        >
+                            {selfChat && (
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    className={styles.footerMenuItem}
+                                    onClick={() => {
+                                        setMenuOpen(false);
+                                        onSelectChat(selfChat.id);
+                                    }}
+                                >
+                                    <i
+                                        className="fa-regular fa-bookmark"
+                                        aria-hidden="true"
+                                    />
+                                    <span className={styles.footerMenuLabel}>
+                                        {APP_CONFIG.selfChatTitle}
+                                    </span>
+                                </button>
+                            )}
+
+                            <button
+                                type="button"
+                                role="menuitem"
+                                className={styles.footerMenuItem}
+                                onClick={() => {
+                                    setMenuOpen(false);
+                                    onTabChange("archived");
+                                }}
+                            >
+                                <i
+                                    className="fa-solid fa-box-archive"
+                                    aria-hidden="true"
+                                />
+                                <span className={styles.footerMenuLabel}>
+                                    Archived chats
+                                </span>
+                                {archivedDms.length > 0 && (
+                                    <span
+                                        className={`${styles.footerMenuPill} ${archivedUnreadCount > 0 ? styles.footerMenuPillAccent : ""}`}
+                                    >
+                                        {archivedDms.length}
+                                    </span>
+                                )}
+                            </button>
+
+                            <button
+                                type="button"
+                                role="menuitem"
+                                className={styles.footerMenuItem}
+                                onClick={() => {
+                                    setMenuOpen(false);
+                                    onTabChange("notifications");
+                                }}
+                            >
+                                <i
+                                    className="fa-regular fa-bell"
+                                    aria-hidden="true"
+                                />
+                                <span className={styles.footerMenuLabel}>
+                                    Notifications &amp; sound
+                                </span>
+                                {unreadNotifications > 0 && (
+                                    <span
+                                        className={`${styles.footerMenuPill} ${styles.footerMenuPillAccent}`}
+                                    >
+                                        {unreadNotifications > 9
+                                            ? "9+"
+                                            : unreadNotifications}
+                                    </span>
+                                )}
+                            </button>
+
+                            <button
+                                type="button"
+                                role="menuitem"
+                                className={styles.footerMenuItem}
+                                onClick={() => {
+                                    setMenuOpen(false);
+                                    onCopyHandle();
+                                }}
+                            >
+                                <i
+                                    className="fa-regular fa-copy"
+                                    aria-hidden="true"
+                                />
+                                <span className={styles.footerMenuLabel}>
+                                    Copy @{currentUser.username}
+                                </span>
+                            </button>
+
+                            <div
+                                className={styles.footerMenuDivider}
+                                role="separator"
+                            />
+
+                            <button
+                                type="button"
+                                role="menuitem"
+                                className={`${styles.footerMenuItem} ${styles.footerMenuItemDanger}`}
+                                onClick={() => {
+                                    setMenuOpen(false);
+                                    onRequestLogout();
+                                }}
+                            >
+                                <i
+                                    className="fa-solid fa-right-from-bracket"
+                                    aria-hidden="true"
+                                />
+                                <span className={styles.footerMenuLabel}>
+                                    Log out
+                                </span>
+                            </button>
+                        </div>
+                    )}
+
+                    <button
+                        type="button"
+                        className={`${styles.menuBtn} ${menuOpen || isArchivedOpen ? styles.menuBtnActive : ""}`}
+                        onClick={() => setMenuOpen((prev) => !prev)}
+                        title="Menu"
+                        aria-label="Open menu"
+                        aria-haspopup="menu"
+                        aria-expanded={menuOpen}
+                    >
+                        <i
+                            className={
+                                menuOpen
+                                    ? "fa-solid fa-xmark"
+                                    : "fa-solid fa-bars"
+                            }
+                            aria-hidden="true"
+                        />
+                    </button>
+                </div>
             </div>
         </aside>
     );

@@ -11,7 +11,11 @@ import { APP_CONFIG, CHAT_LIMITS } from "../../config/app";
 import type { Chat } from "../../types/chat";
 import type { Message } from "../../types/message";
 import type { UserProfile } from "../../types/user";
-import { chatService, isChatUnread } from "../../services/firebase/chat.service";
+import {
+    chatService,
+    isChatArchived,
+    isChatUnread,
+} from "../../services/firebase/chat.service";
 import { copyToClipboard } from "../../utils/copyToClipboard";
 import {
     formatCopyTimestamp,
@@ -25,6 +29,7 @@ interface ConversationViewProps {
     chat: Chat;
     currentUser: UserProfile;
     onBack: () => void;
+    onToggleArchive: (chat: Chat, archived: boolean) => Promise<void>;
     onShowToast: (message: string, type?: ToastType) => void;
 }
 
@@ -469,6 +474,7 @@ export default function ConversationView({
     chat,
     currentUser,
     onBack,
+    onToggleArchive,
     onShowToast,
 }: ConversationViewProps) {
     const [liveMessages, setLiveMessages] = useState<Message[]>([]);
@@ -956,7 +962,17 @@ export default function ConversationView({
                 subtitle={headerSubtitle}
                 avatarSeed={isSelf ? currentUser.uid : peerUid}
                 isSelf={isSelf}
+                isArchived={isChatArchived(chat, currentUser.uid)}
                 onBack={onBack}
+                onToggleArchive={
+                    isSelf
+                        ? undefined
+                        : () =>
+                              void onToggleArchive(
+                                  chat,
+                                  !isChatArchived(chat, currentUser.uid)
+                              )
+                }
             />
 
             <ConfirmDialog
