@@ -125,7 +125,7 @@ export default function NewChatModal({
             setActionLoading(true);
             const chatId = await requestService.acceptChatRequest(
                 result.relationship.request,
-                currentUser.uid
+                currentUser
             );
             onRequestAccepted(chatId, result.user.username);
             onClose();
@@ -252,7 +252,9 @@ export default function NewChatModal({
                         )}
 
                         {(result.relationship.kind === "none" ||
-                            result.relationship.kind === "declined_by_me") && (
+                            result.relationship.kind === "declined_by_me" ||
+                            result.relationship.kind ===
+                                "declined_by_them") && (
                             <button
                                 type="button"
                                 className={styles.actionBtn}
@@ -260,7 +262,9 @@ export default function NewChatModal({
                                 disabled={actionLoading}
                             >
                                 {actionLoading && <SpinnerLoader size={14} />}
-                                Send request
+                                {result.relationship.kind === "declined_by_them"
+                                    ? "Resend request"
+                                    : "Send request"}
                             </button>
                         )}
 
@@ -278,12 +282,6 @@ export default function NewChatModal({
                                 {actionLoading && <SpinnerLoader size={14} />}
                                 Accept
                             </button>
-                        )}
-
-                        {result.relationship.kind === "declined_by_them" && (
-                            <span className={styles.statusPill}>
-                                Unavailable
-                            </span>
                         )}
                     </div>
                 )}

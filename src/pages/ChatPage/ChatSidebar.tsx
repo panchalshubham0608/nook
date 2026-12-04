@@ -3,13 +3,19 @@ import styles from "./ChatSidebar.module.css";
 import Logo from "../../assets/logo.png";
 import Avatar from "../../components/Avatar";
 import RequestsPanel from "./RequestsPanel";
+import NotificationsPanel from "./NotificationsPanel";
 import { APP_CONFIG } from "../../config/app";
 import type { Chat, ChatRequest } from "../../types/chat";
+import type { AppNotification } from "../../types/notification";
 import type { UserProfile } from "../../types/user";
 import { isChatUnread } from "../../services/firebase/chat.service";
+import type {
+    AlertPreferences,
+    BrowserNotificationPermission,
+} from "../../utils/browserAlerts";
 import { formatSidebarTime } from "../../utils/formatTime";
 
-export type SidebarTab = "chats" | "requests";
+export type SidebarTab = "chats" | "requests" | "notifications";
 
 interface ChatSidebarProps {
     currentUser: UserProfile;
@@ -18,6 +24,11 @@ interface ChatSidebarProps {
     activeTab: SidebarTab;
     incomingRequests: ChatRequest[];
     outgoingRequests: ChatRequest[];
+    notifications: AppNotification[];
+    alertPrefs: AlertPreferences;
+    notificationPermission: BrowserNotificationPermission;
+    onToggleDesktopNotifications: () => Promise<void>;
+    onToggleSound: () => void;
     onTabChange: (tab: SidebarTab) => void;
     onSelectChat: (chatId: string) => void;
     onOpenNewChat: () => void;
@@ -25,6 +36,8 @@ interface ChatSidebarProps {
     onAcceptRequest: (request: ChatRequest) => Promise<void>;
     onDeclineRequest: (request: ChatRequest) => Promise<void>;
     onCancelRequest: (request: ChatRequest) => Promise<void>;
+    onDismissNotification: (notificationId: string) => Promise<void>;
+    onClearAllNotifications: () => Promise<void>;
     onRequestLogout: () => void;
 }
 
@@ -46,6 +59,11 @@ export default function ChatSidebar({
     activeTab,
     incomingRequests,
     outgoingRequests,
+    notifications,
+    alertPrefs,
+    notificationPermission,
+    onToggleDesktopNotifications,
+    onToggleSound,
     onTabChange,
     onSelectChat,
     onOpenNewChat,
@@ -53,6 +71,8 @@ export default function ChatSidebar({
     onAcceptRequest,
     onDeclineRequest,
     onCancelRequest,
+    onDismissNotification,
+    onClearAllNotifications,
     onRequestLogout,
 }: ChatSidebarProps) {
     const [filterText, setFilterText] = useState("");
@@ -93,6 +113,11 @@ export default function ChatSidebar({
     }, [dmChats, normalizedFilter, currentUser.uid]);
 
     const totalPending = incomingRequests.length;
+    const unreadNotifications = useMemo(
+        () => notifications.filter((n) => !n.read).length,
+        [notifications]
+    );
+    const isNotificationsOpen = activeTab === "notifications";
 
     const renderChatRow = (chat: Chat) => {
         const isSelf = chat.type === "self";
@@ -179,126 +204,185 @@ export default function ChatSidebar({
                     />
                     <span>{APP_CONFIG.name}</span>
                 </div>
-                <button
-                    type="button"
-                    className={styles.newChatBtn}
-                    onClick={onOpenNewChat}
-                    title="New chat"
-                    aria-label="Start a new chat"
-                >
-                    <i className="fa-solid fa-pen-to-square" />
-                </button>
-            </div>
-
-            {activeTab === "chats" && (
-                <div className={styles.searchWrap}>
-                    <div className={styles.searchBox}>
+                <div className={styles.topActions}>
+                    <button
+                        type="button"
+                        className={`${styles.bellBtn} ${isNotificationsOpen ? styles.bellBtnActive : ""}`}
+                        onClick={() =>
+                            onTabChange(
+                                isNotificationsOpen ? "chats" : "notifications"
+                            )
+                        }
+                        title="Notifications"
+                        aria-label={
+                            unreadNotifications > 0
+                                ? `Notifications (${unreadNotifications} unread)`
+                                : "Notifications"
+                        }
+                        aria-pressed={isNotificationsOpen}
+                    >
                         <i
-                            className={`fa-solid fa-magnifying-glass ${styles.searchIcon}`}
+                            className={
+                                isNotificationsOpen
+                                    ? "fa-solid fa-bell"
+                                    : "fa-regular fa-bell"
+                            }
                             aria-hidden="true"
                         />
-                        <input
-                            type="text"
-                            className={styles.searchInput}
-                            placeholder="Filter chats or @handles..."
-                            value={filterText}
-                            onChange={(e) => setFilterText(e.target.value)}
-                            aria-label="Filter conversations"
-                        />
-                        {filterText && (
-                            <button
-                                type="button"
-                                className={styles.clearBtn}
-                                onClick={() => setFilterText("")}
-                                aria-label="Clear filter"
-                            >
-                                <i className="fa-solid fa-xmark" />
-                            </button>
-                        )}
-                    </div>
-                </div>
-            )}
-
-            <div className={styles.tabsWrap}>
-                <div
-                    className={styles.tabs}
-                    role="tablist"
-                    aria-label="Sidebar views"
-                >
-                    <button
-                        type="button"
-                        role="tab"
-                        aria-selected={activeTab === "chats"}
-                        className={`${styles.tab} ${activeTab === "chats" ? styles.tabActive : ""}`}
-                        onClick={() => onTabChange("chats")}
-                    >
-                        Chats
-                    </button>
-                    <button
-                        type="button"
-                        role="tab"
-                        aria-selected={activeTab === "requests"}
-                        className={`${styles.tab} ${activeTab === "requests" ? styles.tabActive : ""}`}
-                        onClick={() => onTabChange("requests")}
-                    >
-                        <span>Requests</span>
-                        {totalPending > 0 && (
-                            <span
-                                className={styles.badge}
-                                aria-label={`${totalPending} incoming requests`}
-                            >
-                                {totalPending}
+                        {unreadNotifications > 0 && (
+                            <span className={styles.bellBadge}>
+                                {unreadNotifications > 9
+                                    ? "9+"
+                                    : unreadNotifications}
                             </span>
                         )}
                     </button>
+
+                    <button
+                        type="button"
+                        className={styles.newChatBtn}
+                        onClick={onOpenNewChat}
+                        title="Start a new chat"
+                        aria-label="Start a new chat"
+                    >
+                        <i className="fa-solid fa-plus" aria-hidden="true" />
+                        <span>New chat</span>
+                    </button>
                 </div>
             </div>
 
-            {activeTab === "chats" ? (
-                <div className={styles.chatList}>
-                    {showSelfChat && selfChat && renderChatRow(selfChat)}
-
-                    {filteredDms.length > 0 ? (
-                        <>
-                            <div className={styles.sectionLabel}>
-                                <span>Direct Messages</span>
-                                <span>{filteredDms.length}</span>
+            {isNotificationsOpen ? (
+                <NotificationsPanel
+                    notifications={notifications}
+                    alertPrefs={alertPrefs}
+                    notificationPermission={notificationPermission}
+                    onToggleDesktopNotifications={onToggleDesktopNotifications}
+                    onToggleSound={onToggleSound}
+                    onBack={() => onTabChange("chats")}
+                    onViewRequests={() => onTabChange("requests")}
+                    onOpenChat={onSelectChat}
+                    onDismiss={onDismissNotification}
+                    onClearAll={onClearAllNotifications}
+                />
+            ) : (
+                <>
+                    {activeTab === "chats" && (
+                        <div className={styles.searchWrap}>
+                            <div className={styles.searchBox}>
+                                <i
+                                    className={`fa-solid fa-magnifying-glass ${styles.searchIcon}`}
+                                    aria-hidden="true"
+                                />
+                                <input
+                                    type="text"
+                                    className={styles.searchInput}
+                                    placeholder="Filter chats or @handles..."
+                                    value={filterText}
+                                    onChange={(e) =>
+                                        setFilterText(e.target.value)
+                                    }
+                                    aria-label="Filter conversations"
+                                />
+                                {filterText && (
+                                    <button
+                                        type="button"
+                                        className={styles.clearBtn}
+                                        onClick={() => setFilterText("")}
+                                        aria-label="Clear filter"
+                                    >
+                                        <i className="fa-solid fa-xmark" />
+                                    </button>
+                                )}
                             </div>
-                            {filteredDms.map(renderChatRow)}
-                        </>
-                    ) : normalizedFilter ? (
-                        !showSelfChat && (
-                            <p className={styles.noMatches}>
-                                No chats match &ldquo;{filterText.trim()}&rdquo;.
-                            </p>
-                        )
-                    ) : (
-                        <div className={styles.dmHint}>
-                            <p className={styles.dmHintText}>
-                                Share <strong>@{currentUser.username}</strong>{" "}
-                                with a friend or look them up to start a cozy
-                                1-on-1 chat.
-                            </p>
-                            <button
-                                type="button"
-                                className={styles.dmHintBtn}
-                                onClick={onOpenNewChat}
-                            >
-                                <i className="fa-solid fa-user-plus" />
-                                Find by @username
-                            </button>
                         </div>
                     )}
-                </div>
-            ) : (
-                <RequestsPanel
-                    incoming={incomingRequests}
-                    outgoing={outgoingRequests}
-                    onAccept={onAcceptRequest}
-                    onDecline={onDeclineRequest}
-                    onCancel={onCancelRequest}
-                    onOpenNewChat={onOpenNewChat}
-                />
+
+                    <div className={styles.tabsWrap}>
+                        <div
+                            className={styles.tabs}
+                            role="tablist"
+                            aria-label="Sidebar views"
+                        >
+                            <button
+                                type="button"
+                                role="tab"
+                                aria-selected={activeTab === "chats"}
+                                className={`${styles.tab} ${activeTab === "chats" ? styles.tabActive : ""}`}
+                                onClick={() => onTabChange("chats")}
+                            >
+                                Chats
+                            </button>
+                            <button
+                                type="button"
+                                role="tab"
+                                aria-selected={activeTab === "requests"}
+                                className={`${styles.tab} ${activeTab === "requests" ? styles.tabActive : ""}`}
+                                onClick={() => onTabChange("requests")}
+                            >
+                                <span>Requests</span>
+                                {totalPending > 0 && (
+                                    <span
+                                        className={styles.badge}
+                                        aria-label={`${totalPending} incoming requests`}
+                                    >
+                                        {totalPending}
+                                    </span>
+                                )}
+                            </button>
+                        </div>
+                    </div>
+
+                    {activeTab === "chats" ? (
+                        <div className={styles.chatList}>
+                            {showSelfChat &&
+                                selfChat &&
+                                renderChatRow(selfChat)}
+
+                            {filteredDms.length > 0 ? (
+                                <>
+                                    <div className={styles.sectionLabel}>
+                                        <span>Direct Messages</span>
+                                        <span>{filteredDms.length}</span>
+                                    </div>
+                                    {filteredDms.map(renderChatRow)}
+                                </>
+                            ) : normalizedFilter ? (
+                                !showSelfChat && (
+                                    <p className={styles.noMatches}>
+                                        No chats match &ldquo;
+                                        {filterText.trim()}&rdquo;.
+                                    </p>
+                                )
+                            ) : (
+                                <div className={styles.dmHint}>
+                                    <p className={styles.dmHintText}>
+                                        Share{" "}
+                                        <strong>@{currentUser.username}</strong>{" "}
+                                        with a friend or look them up to start a
+                                        cozy 1-on-1 chat.
+                                    </p>
+                                    <button
+                                        type="button"
+                                        className={styles.dmHintBtn}
+                                        onClick={onOpenNewChat}
+                                    >
+                                        <i className="fa-solid fa-user-plus" />
+                                        Find by @username
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    ) : (
+                        <RequestsPanel
+                            incoming={incomingRequests}
+                            outgoing={outgoingRequests}
+                            onAccept={onAcceptRequest}
+                            onDecline={onDeclineRequest}
+                            onCancel={onCancelRequest}
+                            onOpenNewChat={onOpenNewChat}
+                        />
+                    )}
+                </>
             )}
 
             <div className={styles.profileFooter}>
@@ -336,7 +420,11 @@ export default function ChatSidebar({
                     title="Log out"
                     aria-label="Log out"
                 >
-                    <i className="fa-solid fa-right-from-bracket" />
+                    <i
+                        className="fa-solid fa-right-from-bracket"
+                        aria-hidden="true"
+                    />
+                    <span>Log out</span>
                 </button>
             </div>
         </aside>

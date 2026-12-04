@@ -32,24 +32,92 @@
     object-fit: cover;
 }
 
-.newChatBtn {
-    width: 36px;
-    height: 36px;
-    border-radius: 12px;
-    border: 1px solid var(--accent-soft);
-    background: var(--accent-softer);
-    color: var(--accent-text);
+.topActions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.bellBtn {
+    position: relative;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    background: var(--bg-primary);
+    color: var(--text-secondary);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     font-size: 14px;
 }
 
-.newChatBtn:hover {
-    background: var(--accent);
+.bellBtn:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+}
+
+.bellBtnActive {
+    background: var(--accent-soft);
+    border-color: var(--accent-soft);
+    color: var(--accent-text);
+}
+
+.bellBtnActive:hover {
+    background: var(--accent-soft);
     border-color: var(--accent);
+    color: var(--accent-text);
+}
+
+.bellBadge {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
     color: #ffffff;
-    box-shadow: var(--bubble-sent-shadow);
+    border: 2px solid var(--bg-card);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.newChatBtn {
+    height: 34px;
+    padding: 0 13px;
+    border-radius: var(--radius-pill);
+    border: none;
+    background: var(--bubble-sent-bg);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    letter-spacing: -0.005em;
+    box-shadow: 0 2px 8px rgba(15, 118, 110, 0.22);
+}
+
+.newChatBtn i {
+    font-size: 11.5px;
+}
+
+.newChatBtn:hover {
+    filter: brightness(1.06);
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(15, 118, 110, 0.28);
+}
+
+.newChatBtn:active {
+    transform: translateY(0);
 }
 
 .searchWrap {
@@ -440,21 +508,32 @@
 }
 
 .logoutBtn {
-    width: 34px;
-    height: 34px;
+    height: 32px;
+    padding: 0 11px;
     flex-shrink: 0;
-    border-radius: 10px;
-    border: 1px solid transparent;
-    background: transparent;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+    background: var(--bg-card);
     color: var(--text-secondary);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 14px;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    box-shadow: var(--shadow-xs);
+}
+
+.logoutBtn i {
+    font-size: 11.5px;
 }
 
 .logoutBtn:hover {
-    background: var(--bg-card);
-    border-color: var(--border);
-    color: var(--text-primary);
+    background: var(--error-bg);
+    border-color: var(--error-border);
+    color: var(--error);
+}
+
+.logoutBtn:active {
+    transform: scale(0.97);
 }

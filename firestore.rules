@@ -86,6 +86,94 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
 
       allow delete: if false;
+
+      // ---------- Per-User Activity Notifications ----------
+
+      match /notifications/{notificationId} {
+        allow read: if isSignedIn() && request.auth.uid == uid;
+
+        // Only the actor triggering an atomic chatRequests transition may enqueue a notification.
+        allow create: if isSignedIn()
+          && request.auth.uid != uid
+          && request.resource.data.keys().hasOnly([
+            'type',
+            'pairId',
+            'actorUid',
+            'actorUsername',
+            'actorDisplayName',
+            'chatId',
+            'read',
+            'createdAt'
+          ])
+          && request.resource.data.keys().hasAll([
+            'type',
+            'pairId',
+            'actorUid',
+            'actorUsername',
+            'actorDisplayName',
+            'chatId',
+            'read',
+            'createdAt'
+          ])
+          && request.resource.data.actorUid == request.auth.uid
+          && request.resource.data.read == false
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.pairId is string
+          && isUidInPairId(request.resource.data.pairId, request.auth.uid)
+          && isUidInPairId(request.resource.data.pairId, uid)
+          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && request.resource.data.actorUsername == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.username
+          && request.resource.data.actorDisplayName == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.displayName
+          && (
+            (
+              request.resource.data.type == 'request_received'
+              && request.resource.data.chatId == null
+              && !exists(/databases/$(database)/documents/chatRequests/$(request.resource.data.pairId))
+              && existsAfter(/databases/$(database)/documents/chatRequests/$(request.resource.data.pairId))
+              && getAfter(/databases/$(database)/documents/chatRequests/$(request.resource.data.pairId)).data.status == 'pending'
+              && getAfter(/databases/$(database)/documents/chatRequests/$(request.resource.data.pairId)).data.fromUid == request.auth.uid
+              && getAfter(/databases/$(database)/documents/chatRequests/$(request.resource.data.pairId)).data.toUid == uid
+            )
+            ||
+            (
+              request.resource.data.type == 'request_accepted'
+              && request.resource.data.chatId == 'dm_' + request.resource.data.pairId
+              && exists(/databases/$(database)/documents/chatRequests/$(request.resource.data.pairId))
+              && get(/databases/$(database)/documents/chatRequests/$(request.resource.data.pairId)).data.status == 'pending'
+              && get(/databases/$(database)/documents/chatRequests/$(request.resource.data.pairId)).data.toUid == request.auth.uid
+              && get(/databases/$(database)/documents/chatRequests/$(request.resource.data.pairId)).data.fromUid == uid
+              && getAfter(/databases/$(database)/documents/chatRequests/$(request.resource.data.pairId)).data.status == 'accepted'
+            )
+            ||
+            (
+              request.resource.data.type == 'request_declined'
+              && request.resource.data.chatId == null
+              && exists(/databases/$(database)/documents/chatRequests/$(request.resource.data.pairId))
+              && get(/databases/$(database)/documents/chatRequests/$(request.resource.data.pairId)).data.status == 'pending'
+              && get(/databases/$(database)/documents/chatRequests/$(request.resource.data.pairId)).data.toUid == request.auth.uid
+              && get(/databases/$(database)/documents/chatRequests/$(request.resource.data.pairId)).data.fromUid == uid
+              && getAfter(/databases/$(database)/documents/chatRequests/$(request.resource.data.pairId)).data.status == 'declined'
+            )
+            ||
+            (
+              request.resource.data.type == 'request_cancelled'
+              && request.resource.data.chatId == null
+              && exists(/databases/$(database)/documents/chatRequests/$(request.resource.data.pairId))
+              && get(/databases/$(database)/documents/chatRequests/$(request.resource.data.pairId)).data.status == 'pending'
+              && get(/databases/$(database)/documents/chatRequests/$(request.resource.data.pairId)).data.fromUid == request.auth.uid
+              && get(/databases/$(database)/documents/chatRequests/$(request.resource.data.pairId)).data.toUid == uid
+              && !existsAfter(/databases/$(database)/documents/chatRequests/$(request.resource.data.pairId))
+            )
+          );
+
+        allow update: if isSignedIn()
+          && request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+          && resource.data.read == false
+          && request.resource.data.read == true;
+
+        allow delete: if isSignedIn() && request.auth.uid == uid;
+      }
     }
 
     // ---------- Unique Username Reservations ----------
@@ -174,11 +262,11 @@ service cloud.firestore {
         && request.resource.data.status in ['accepted', 'declined']
         && request.resource.data.updatedAt == request.time;
 
-      // Sender can cancel a pending request; recipient can clear a previously declined request.
+      // Sender can cancel a pending request; either participant can clear a declined request to resend.
       allow delete: if isSignedIn()
         && (
           (resource.data.status == 'pending' && resource.data.fromUid == request.auth.uid)
-          || (resource.data.status == 'declined' && resource.data.toUid == request.auth.uid)
+          || (resource.data.status == 'declined' && request.auth.uid in resource.data.participants)
         );
     }
 

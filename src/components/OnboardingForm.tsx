@@ -745,7 +745,9 @@ export default function OnboardingForm({
                                         {inviteResult.relationship.kind ===
                                             "none" ||
                                         inviteResult.relationship.kind ===
-                                            "declined_by_me" ? (
+                                            "declined_by_me" ||
+                                        inviteResult.relationship.kind ===
+                                            "declined_by_them" ? (
                                             <button
                                                 type="button"
                                                 className={styles.sendReqBtn}
@@ -757,7 +759,10 @@ export default function OnboardingForm({
                                                 {inviteSending && (
                                                     <SpinnerLoader size={12} />
                                                 )}
-                                                Send request
+                                                {inviteResult.relationship
+                                                    .kind === "declined_by_them"
+                                                    ? "Resend request"
+                                                    : "Send request"}
                                             </button>
                                         ) : (
                                             <span className={styles.pillMuted}>
@@ -768,12 +773,7 @@ export default function OnboardingForm({
                                                             .kind ===
                                                         "outgoing_pending"
                                                       ? "Pending"
-                                                      : inviteResult
-                                                              .relationship
-                                                              .kind ===
-                                                          "incoming_pending"
-                                                        ? "Check Requests"
-                                                        : "Unavailable"}
+                                                      : "Check Requests"}
                                             </span>
                                         )}
                                     </div>

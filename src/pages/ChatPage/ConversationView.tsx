@@ -4,6 +4,7 @@ import styles from "./ConversationView.module.css";
 import ChatHeader from "./ChatHeader";
 import Avatar from "../../components/Avatar";
 import ConfirmDialog from "../../components/ConfirmDialog";
+import EmojiPicker from "../../components/EmojiPicker";
 import SpinnerLoader from "../../components/SpinnerLoader";
 import type { ToastType } from "../../components/Toast";
 import { APP_CONFIG, CHAT_LIMITS } from "../../config/app";
@@ -28,12 +29,52 @@ interface ConversationViewProps {
 }
 
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
+const MAX_COMPOSER_HEIGHT = 132;
 
 const SELF_STARTERS = [
-    "Today's top 3 tasks:",
-    "Link to read later:",
-    "Quick reminder:",
+    "📌 Today's top 3 tasks:",
+    "🔗 Link to read later:",
+    "⏰ Quick reminder:",
 ];
+
+interface DmIntroCopy {
+    title: (firstName: string) => string;
+    subtitle: string;
+}
+
+const DM_INTROS: DmIntroCopy[] = [
+    {
+        title: (name) => `A fresh nook for you & ${name}`,
+        subtitle:
+            "Just the two of you — no feeds, no clutter. Drop the first note whenever you're ready.",
+    },
+    {
+        title: (name) => `Pull up a chair with ${name}`,
+        subtitle:
+            "Every great conversation starts with a single line. Break the ice below.",
+    },
+    {
+        title: (name) => `Your quiet corner with ${name}`,
+        subtitle:
+            "Private, calm, and synced across devices. Say whatever's on your mind.",
+    },
+];
+
+function pickDmIntro(chatId: string): DmIntroCopy {
+    let hash = 0;
+    for (let i = 0; i < chatId.length; i += 1) {
+        hash = (hash * 31 + chatId.charCodeAt(i)) | 0;
+    }
+    return DM_INTROS[Math.abs(hash) % DM_INTROS.length];
+}
+
+function getDmIcebreakers(firstName: string): string[] {
+    return [
+        `👋 Hey ${firstName}!`,
+        "☕ Catch up soon?",
+        "✨ How's your week going?",
+    ];
+}
 
 function shouldGroupTogether(a: Message | null, b: Message | null): boolean {
     if (!a || !b) return false;
@@ -78,15 +119,17 @@ export default function ConversationView({
 
     const [draft, setDraft] = useState("");
     const [sending, setSending] = useState(false);
+    const [showEmojiPicker, setShowEmojiPicker] = useState(false);
     const [selectedMessages, setSelectedMessages] = useState<Set<string>>(
         new Set()
     );
     const [selectionMode, setSelectionMode] = useState(false);
-    const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+    const [pendingDeleteIds, setPendingDeleteIds] = useState<string[]>([]);
 
     const messagesContainerRef = useRef<HTMLDivElement>(null);
     const bottomRef = useRef<HTMLDivElement>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const composerAnchorRef = useRef<HTMLDivElement>(null);
     const oldestDocRef = useRef<QueryDocumentSnapshot | null>(null);
     const hasPaginatedRef = useRef(false);
     const hasInitialScrollRef = useRef(false);
@@ -171,6 +214,21 @@ export default function ConversationView({
         };
     }, []);
 
+    // Press Escape to exit multi-select mode cleanly.
+    useEffect(() => {
+        if (!selectionMode || pendingDeleteIds.length > 0) return;
+
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape") {
+                setSelectionMode(false);
+                setSelectedMessages(new Set());
+            }
+        };
+
+        window.addEventListener("keydown", handleKeyDown);
+        return () => window.removeEventListener("keydown", handleKeyDown);
+    }, [selectionMode, pendingDeleteIds.length]);
+
     // Mark active chat as read whenever it has unread messages.
     useEffect(() => {
         if (!isChatUnread(chat, currentUser.uid)) return;
@@ -192,13 +250,44 @@ export default function ConversationView({
         }
     }, [liveMessages, loadingInitial]);
 
-    // Auto-resize composer textarea.
+    // Auto-resize composer textarea and show scrollbar only when overflowing max height.
     useEffect(() => {
         const el = textareaRef.current;
         if (!el) return;
         el.style.height = "auto";
-        el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+        const contentHeight = el.scrollHeight;
+        el.style.height = `${Math.min(contentHeight, MAX_COMPOSER_HEIGHT)}px`;
+        el.style.overflowY =
+            contentHeight > MAX_COMPOSER_HEIGHT ? "auto" : "hidden";
     }, [draft]);
+
+    // Close emoji picker on outside click or Escape.
+    useEffect(() => {
+        if (!showEmojiPicker) return;
+
+        const handlePointerDown = (e: MouseEvent) => {
+            if (
+                composerAnchorRef.current &&
+                !composerAnchorRef.current.contains(e.target as Node)
+            ) {
+                setShowEmojiPicker(false);
+            }
+        };
+
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape") {
+                setShowEmojiPicker(false);
+                textareaRef.current?.focus();
+            }
+        };
+
+        document.addEventListener("mousedown", handlePointerDown);
+        window.addEventListener("keydown", handleKeyDown);
+        return () => {
+            document.removeEventListener("mousedown", handlePointerDown);
+            window.removeEventListener("keydown", handleKeyDown);
+        };
+    }, [showEmojiPicker]);
 
     const handleLoadOlder = async () => {
         const container = messagesContainerRef.current;
@@ -281,6 +370,7 @@ export default function ConversationView({
                 currentUser.uid
             );
             setDraft("");
+            setShowEmojiPicker(false);
             requestAnimationFrame(() => {
                 bottomRef.current?.scrollIntoView({ behavior: "auto" });
             });
@@ -289,6 +379,23 @@ export default function ConversationView({
         } finally {
             setSending(false);
         }
+    };
+
+    const handleInsertEmoji = (emoji: string) => {
+        const el = textareaRef.current;
+        const start = el?.selectionStart ?? draft.length;
+        const end = el?.selectionEnd ?? draft.length;
+        const nextDraft = `${draft.slice(0, start)}${emoji}${draft.slice(end)}`;
+
+        if (nextDraft.length > CHAT_LIMITS.maxMessageLength) return;
+
+        setDraft(nextDraft);
+        const nextCursor = start + emoji.length;
+        requestAnimationFrame(() => {
+            if (!el) return;
+            el.focus();
+            el.setSelectionRange(nextCursor, nextCursor);
+        });
     };
 
     const handleComposerKeyDown = (
@@ -360,7 +467,7 @@ export default function ConversationView({
     };
 
     const confirmDelete = async () => {
-        const idsToDelete = [...selectedMessages];
+        const idsToDelete = pendingDeleteIds;
         if (idsToDelete.length === 0) return;
 
         try {
@@ -374,8 +481,10 @@ export default function ConversationView({
                 `${count} ${count === 1 ? "message" : "messages"} deleted`,
                 "info"
             );
-            exitSelection();
-            setShowDeleteDialog(false);
+            if (selectionMode) {
+                exitSelection();
+            }
+            setPendingDeleteIds([]);
         } catch {
             onShowToast("Failed to delete message(s).", "error");
         }
@@ -389,6 +498,21 @@ export default function ConversationView({
     const showCharCount = draft.length >= CHAT_LIMITS.maxMessageLength - 500;
     const isNearLimit = draft.length >= CHAT_LIMITS.maxMessageLength - 100;
 
+    const peerFirstName = headerTitle.trim().split(/\s+/)[0] || headerTitle;
+    const dmIntro = pickDmIntro(chat.id);
+    const connectedDate = chat.createdAt?.toDate?.();
+    const connectedLabel = connectedDate
+        ? connectedDate.toLocaleDateString([], {
+              month: "short",
+              day: "numeric",
+          })
+        : "";
+    const introChips = isSelf
+        ? SELF_STARTERS
+        : getDmIcebreakers(peerFirstName);
+
+    const deleteCount = pendingDeleteIds.length;
+
     return (
         <section className={styles.container} aria-label={headerTitle}>
             <ChatHeader
@@ -396,23 +520,21 @@ export default function ConversationView({
                 subtitle={headerSubtitle}
                 avatarSeed={isSelf ? currentUser.uid : peerUid}
                 isSelf={isSelf}
-                selectionMode={selectionMode}
-                selectedCount={selectedMessages.size}
-                canDeleteSelected={canDeleteSelected}
                 onBack={onBack}
-                onExitSelection={exitSelection}
-                onCopy={() => void handleCopy()}
-                onDelete={() => setShowDeleteDialog(true)}
             />
 
             <ConfirmDialog
-                open={showDeleteDialog}
-                title="Delete messages?"
-                message={`Delete ${selectedMessages.size} selected ${selectedMessages.size === 1 ? "message" : "messages"}? This cannot be undone.`}
+                open={deleteCount > 0}
+                title={deleteCount === 1 ? "Delete message?" : "Delete messages?"}
+                message={
+                    deleteCount === 1
+                        ? "Delete this message? This cannot be undone."
+                        : `Delete ${deleteCount} selected messages? This cannot be undone.`
+                }
                 confirmText="Delete"
                 cancelText="Cancel"
                 onConfirm={() => void confirmDelete()}
-                onCancel={() => setShowDeleteDialog(false)}
+                onCancel={() => setPendingDeleteIds([])}
             />
 
             <div
@@ -453,38 +575,82 @@ export default function ConversationView({
                 ) : messages.length === 0 ? (
                     <div className={styles.emptyStateWrap}>
                         <div className={styles.emptyState}>
-                            <Avatar
-                                name={headerTitle}
-                                seed={isSelf ? currentUser.uid : peerUid}
-                                isSelf={isSelf}
-                                size="lg"
-                            />
+                            {isSelf ? (
+                                <Avatar
+                                    name={headerTitle}
+                                    seed={currentUser.uid}
+                                    isSelf
+                                    size="lg"
+                                />
+                            ) : (
+                                <div
+                                    className={styles.avatarDuo}
+                                    aria-hidden="true"
+                                >
+                                    <span className={styles.duoItem}>
+                                        <Avatar
+                                            name={currentUser.displayName}
+                                            seed={currentUser.uid}
+                                            size="md"
+                                        />
+                                    </span>
+                                    <span
+                                        className={`${styles.duoItem} ${styles.duoItemSecond}`}
+                                    >
+                                        <Avatar
+                                            name={headerTitle}
+                                            seed={peerUid}
+                                            size="md"
+                                        />
+                                    </span>
+                                </div>
+                            )}
+
+                            <span className={styles.emptyBadge}>
+                                <i
+                                    className={
+                                        isSelf
+                                            ? "fa-solid fa-lock"
+                                            : "fa-solid fa-user-check"
+                                    }
+                                    aria-hidden="true"
+                                />
+                                <span>
+                                    {isSelf
+                                        ? "Only you · Synced across devices"
+                                        : `@${peerProfile?.username ?? "user"}${connectedLabel ? ` · Connected ${connectedLabel}` : ""}`}
+                                </span>
+                            </span>
+
                             <p className={styles.emptyTitle}>
                                 {isSelf
                                     ? "Your quiet space"
-                                    : `Say hi to ${headerTitle}`}
+                                    : dmIntro.title(peerFirstName)}
                             </p>
+
                             <p className={styles.emptyText}>
                                 {isSelf
-                                    ? "Drop links, reminders, or quick thoughts here — synced across every device you log into."
-                                    : `You and @${peerProfile?.username ?? "user"} are connected. Start the conversation below.`}
+                                    ? "Drop links, reminders, or half-formed thoughts here — always pinned right where you left them."
+                                    : dmIntro.subtitle}
                             </p>
-                            {isSelf && (
-                                <div className={styles.starterChips}>
-                                    {SELF_STARTERS.map((starter) => (
-                                        <button
-                                            key={starter}
-                                            type="button"
-                                            className={styles.starterChip}
-                                            onClick={() =>
-                                                handlePickStarter(starter)
-                                            }
-                                        >
-                                            {starter}
-                                        </button>
-                                    ))}
-                                </div>
-                            )}
+
+                            <span className={styles.starterHint}>
+                                {isSelf ? "Quick starters" : "Break the ice"}
+                            </span>
+                            <div className={styles.starterChips}>
+                                {introChips.map((starter) => (
+                                    <button
+                                        key={starter}
+                                        type="button"
+                                        className={styles.starterChip}
+                                        onClick={() =>
+                                            handlePickStarter(starter)
+                                        }
+                                    >
+                                        {starter}
+                                    </button>
+                                ))}
+                            </div>
                         </div>
                     </div>
                 ) : (
@@ -542,6 +708,31 @@ export default function ConversationView({
                             }
                         };
 
+                        const rowControls = selectionMode ? (
+                            <button
+                                type="button"
+                                className={`${styles.selectToggle} ${isSelected ? styles.selectToggleActive : ""}`}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleSelect(msg.id);
+                                }}
+                                aria-label={
+                                    isSelected
+                                        ? "Deselect message"
+                                        : "Select message"
+                                }
+                            >
+                                <i
+                                    className={
+                                        isSelected
+                                            ? "fa-solid fa-circle-check"
+                                            : "fa-regular fa-circle"
+                                    }
+                                    aria-hidden="true"
+                                />
+                            </button>
+                        ) : null;
+
                         return (
                             <Fragment key={msg.id}>
                                 {showDateDivider && (
@@ -580,29 +771,7 @@ export default function ConversationView({
                                         </div>
                                     )}
 
-                                    {isMine && (
-                                        <button
-                                            type="button"
-                                            className={`${styles.selectToggle} ${selectionMode ? styles.selectToggleVisible : ""} ${isSelected ? styles.selectToggleActive : ""}`}
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                toggleSelect(msg.id);
-                                            }}
-                                            aria-label={
-                                                isSelected
-                                                    ? "Deselect message"
-                                                    : "Select message"
-                                            }
-                                        >
-                                            <i
-                                                className={
-                                                    isSelected
-                                                        ? "fa-solid fa-circle-check"
-                                                        : "fa-regular fa-circle"
-                                                }
-                                            />
-                                        </button>
-                                    )}
+                                    {isMine && rowControls}
 
                                     <div
                                         className={`${styles.bubble} ${isMine ? styles.bubbleSent : styles.bubbleReceived} ${radiusClass}`}
@@ -615,29 +784,7 @@ export default function ConversationView({
                                         </span>
                                     </div>
 
-                                    {!isMine && (
-                                        <button
-                                            type="button"
-                                            className={`${styles.selectToggle} ${selectionMode ? styles.selectToggleVisible : ""} ${isSelected ? styles.selectToggleActive : ""}`}
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                toggleSelect(msg.id);
-                                            }}
-                                            aria-label={
-                                                isSelected
-                                                    ? "Deselect message"
-                                                    : "Select message"
-                                            }
-                                        >
-                                            <i
-                                                className={
-                                                    isSelected
-                                                        ? "fa-solid fa-circle-check"
-                                                        : "fa-regular fa-circle"
-                                                }
-                                            />
-                                        </button>
-                                    )}
+                                    {!isMine && rowControls}
                                 </div>
                             </Fragment>
                         );
@@ -649,7 +796,7 @@ export default function ConversationView({
             {showScrollBottom && (
                 <button
                     type="button"
-                    className={styles.scrollBottomBtn}
+                    className={`${styles.scrollBottomBtn} ${selectionMode ? styles.scrollBottomRaised : ""}`}
                     onClick={handleScrollToBottom}
                     aria-label="Scroll to latest messages"
                     title="Jump to latest"
@@ -658,10 +805,86 @@ export default function ConversationView({
                 </button>
             )}
 
-            {selectionMode && !canDeleteSelected && (
-                <div className={styles.selectionTip}>
-                    Selection includes messages from another person — copy is
-                    available, delete is limited to your own messages.
+            {selectionMode && (
+                <div className={styles.actionDockWrap}>
+                    {!canDeleteSelected && (
+                        <span className={styles.dockHint}>
+                            Only your own messages can be deleted
+                        </span>
+                    )}
+                    <div
+                        className={styles.actionDock}
+                        role="toolbar"
+                        aria-label="Selected message actions"
+                    >
+                        <div className={styles.dockCount}>
+                            <span className={styles.dockBadge}>
+                                {selectedMessages.size}
+                            </span>
+                            <span className={styles.dockLabel}>selected</span>
+                        </div>
+
+                        <span
+                            className={styles.dockDivider}
+                            aria-hidden="true"
+                        />
+
+                        <button
+                            type="button"
+                            className={`${styles.dockBtn} ${styles.dockBtnCopy}`}
+                            onClick={() => void handleCopy()}
+                            aria-label="Copy selected messages"
+                        >
+                            <i
+                                className="fa-regular fa-copy"
+                                aria-hidden="true"
+                            />
+                            <span>Copy</span>
+                        </button>
+
+                        <button
+                            type="button"
+                            className={`${styles.dockBtn} ${styles.dockBtnDanger}`}
+                            onClick={() =>
+                                setPendingDeleteIds([...selectedMessages])
+                            }
+                            disabled={!canDeleteSelected}
+                            aria-label={
+                                canDeleteSelected
+                                    ? "Delete selected messages"
+                                    : "You can only delete your own messages"
+                            }
+                            title={
+                                canDeleteSelected
+                                    ? "Delete selected"
+                                    : "You can only delete your own messages"
+                            }
+                        >
+                            <i
+                                className="fa-regular fa-trash-can"
+                                aria-hidden="true"
+                            />
+                            <span>Delete</span>
+                        </button>
+
+                        <span
+                            className={styles.dockDivider}
+                            aria-hidden="true"
+                        />
+
+                        <button
+                            type="button"
+                            className={styles.dockClose}
+                            onClick={exitSelection}
+                            aria-label="Cancel selection"
+                            title="Cancel (Esc)"
+                        >
+                            <i
+                                className="fa-solid fa-xmark"
+                                aria-hidden="true"
+                            />
+                        </button>
+                    </div>
                 </div>
             )}
 
@@ -675,34 +898,61 @@ export default function ConversationView({
                         </span>
                     </div>
                 )}
-                <div className={styles.inputContainer}>
-                    <textarea
-                        ref={textareaRef}
-                        className={styles.chatInput}
-                        placeholder={
-                            isSelf
-                                ? "Write a note to yourself..."
-                                : `Message ${headerTitle}...`
-                        }
-                        value={draft}
-                        rows={1}
-                        maxLength={CHAT_LIMITS.maxMessageLength}
-                        onChange={(e) => setDraft(e.target.value)}
-                        onKeyDown={handleComposerKeyDown}
-                    />
-                    <button
-                        type="button"
-                        className={styles.sendBtn}
-                        onClick={() => void handleSend()}
-                        disabled={!draft.trim() || sending}
-                        aria-label="Send message"
-                    >
-                        {sending ? (
-                            <SpinnerLoader size={16} />
-                        ) : (
-                            <i className="fa-solid fa-paper-plane" />
-                        )}
-                    </button>
+                <div className={styles.composerAnchor} ref={composerAnchorRef}>
+                    {showEmojiPicker && (
+                        <EmojiPicker onSelect={handleInsertEmoji} />
+                    )}
+                    <div className={styles.inputContainer}>
+                        <button
+                            type="button"
+                            className={`${styles.emojiBtn} ${showEmojiPicker ? styles.emojiBtnActive : ""}`}
+                            onClick={() => setShowEmojiPicker((prev) => !prev)}
+                            aria-label={
+                                showEmojiPicker
+                                    ? "Close emoji picker"
+                                    : "Open emoji picker"
+                            }
+                            aria-expanded={showEmojiPicker}
+                            aria-haspopup="dialog"
+                            title="Emoji"
+                        >
+                            <i
+                                className={
+                                    showEmojiPicker
+                                        ? "fa-solid fa-face-smile"
+                                        : "fa-regular fa-face-smile"
+                                }
+                                aria-hidden="true"
+                            />
+                        </button>
+                        <textarea
+                            ref={textareaRef}
+                            className={styles.chatInput}
+                            placeholder={
+                                isSelf
+                                    ? "Write a note to yourself..."
+                                    : `Message ${headerTitle}...`
+                            }
+                            value={draft}
+                            rows={1}
+                            maxLength={CHAT_LIMITS.maxMessageLength}
+                            onChange={(e) => setDraft(e.target.value)}
+                            onKeyDown={handleComposerKeyDown}
+                        />
+                        <button
+                            type="button"
+                            className={styles.sendBtn}
+                            onClick={() => void handleSend()}
+                            disabled={!draft.trim() || sending}
+                            aria-label="Send message"
+                        >
+                            {sending ? (
+                                <SpinnerLoader size={16} />
+                            ) : (
+                                <i className="fa-solid fa-paper-plane" />
+                            )}
+                        </button>
+                    </div>
                 </div>
             </div>
         </section>

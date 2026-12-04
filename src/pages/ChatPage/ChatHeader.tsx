@@ -7,13 +7,7 @@ interface ChatHeaderProps {
     subtitle: string;
     avatarSeed: string;
     isSelf: boolean;
-    selectionMode: boolean;
-    selectedCount: number;
-    canDeleteSelected: boolean;
     onBack: () => void;
-    onExitSelection: () => void;
-    onCopy: () => void;
-    onDelete: () => void;
 }
 
 export default function ChatHeader({
@@ -21,69 +15,8 @@ export default function ChatHeader({
     subtitle,
     avatarSeed,
     isSelf,
-    selectionMode,
-    selectedCount,
-    canDeleteSelected,
     onBack,
-    onExitSelection,
-    onCopy,
-    onDelete,
 }: ChatHeaderProps) {
-    if (selectionMode) {
-        return (
-            <header className={`${styles.header} ${styles.selectionHeader}`}>
-                <div className={styles.left}>
-                    <button
-                        type="button"
-                        className={styles.iconBtn}
-                        onClick={onExitSelection}
-                        aria-label="Cancel selection"
-                        title="Cancel selection"
-                    >
-                        <i className="fa-solid fa-xmark" />
-                    </button>
-                    <span className={styles.selectionCount}>
-                        {selectedCount} selected
-                    </span>
-                </div>
-
-                <div className={styles.actions}>
-                    <button
-                        type="button"
-                        className={styles.actionPill}
-                        onClick={onCopy}
-                        aria-label="Copy selected messages"
-                    >
-                        <i className="fa-regular fa-copy" aria-hidden="true" />
-                        <span className={styles.hideSmall}>Copy</span>
-                    </button>
-                    <button
-                        type="button"
-                        className={`${styles.actionPill} ${styles.dangerPill}`}
-                        onClick={onDelete}
-                        disabled={!canDeleteSelected}
-                        aria-label={
-                            canDeleteSelected
-                                ? "Delete selected messages"
-                                : "You can only delete your own messages"
-                        }
-                        title={
-                            canDeleteSelected
-                                ? "Delete"
-                                : "You can only delete your own messages"
-                        }
-                    >
-                        <i
-                            className="fa-regular fa-trash-can"
-                            aria-hidden="true"
-                        />
-                        <span className={styles.hideSmall}>Delete</span>
-                    </button>
-                </div>
-            </header>
-        );
-    }
-
     return (
         <header className={styles.header}>
             <div className={styles.left}>

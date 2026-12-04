@@ -6,8 +6,6 @@ import {
     onSnapshot,
     query,
     serverTimestamp,
-    setDoc,
-    updateDoc,
     where,
     writeBatch,
     type Unsubscribe,
@@ -15,6 +13,7 @@ import {
 
 import { db } from "../../firebase/firestore";
 import type { ChatRequest } from "../../types/chat";
+import type { NotificationType } from "../../types/notification";
 import type { UserProfile } from "../../types/user";
 import {
     getDmChatId,
@@ -28,6 +27,24 @@ function sortRequestsNewestFirst(requests: ChatRequest[]): ChatRequest[] {
         const tb = b.createdAt?.toMillis?.() ?? Number.MAX_SAFE_INTEGER;
         return tb - ta;
     });
+}
+
+function buildNotificationPayload(
+    type: NotificationType,
+    pairId: string,
+    actor: UserProfile,
+    chatId: string | null = null
+) {
+    return {
+        type,
+        pairId,
+        actorUid: actor.uid,
+        actorUsername: actor.username,
+        actorDisplayName: actor.displayName,
+        chatId,
+        read: false,
+        createdAt: serverTimestamp(),
+    };
 }
 
 export type RelationshipStatus =
@@ -131,6 +148,10 @@ export const requestService = {
         return { kind: "chat_exists", chatId: dmChatId };
     },
 
+    /**
+     * Atomically creates chatRequests/{pairId} and enqueues a `request_received`
+     * notification in the recipient's inbox.
+     */
     async sendChatRequest(
         currentUser: UserProfile,
         targetUser: UserProfile
@@ -156,10 +177,7 @@ export const requestService = {
                 throw new Error("You are already connected with this user.");
             }
             if (data.status === "declined") {
-                if (data.toUid !== currentUser.uid) {
-                    throw new Error("Unable to send a request to this user.");
-                }
-                // Current user previously declined this person; clear the declined doc before initiating.
+                // Clear the previously declined doc so a fresh pending request and notification can be sent.
                 await deleteDoc(reqRef);
             }
         }
@@ -168,8 +186,12 @@ export const requestService = {
             currentUser.uid,
             targetUser.uid
         );
+        const notifRef = doc(
+            collection(db, "users", targetUser.uid, "notifications")
+        );
 
-        await setDoc(reqRef, {
+        const batch = writeBatch(db);
+        batch.set(reqRef, {
             participants,
             fromUid: currentUser.uid,
             toUid: targetUser.uid,
@@ -181,14 +203,22 @@ export const requestService = {
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
         });
+        batch.set(
+            notifRef,
+            buildNotificationPayload("request_received", pairId, currentUser)
+        );
+        await batch.commit();
     },
 
     /**
-     * Atomically marks the chat request as accepted and creates chats/dm_{pairId}.
-     * Enforced by Firestore Security Rules via getAfter().
+     * Atomically marks the chat request as accepted, creates chats/dm_{pairId},
+     * and notifies the original sender (`request_accepted`).
      */
-    async acceptChatRequest(request: ChatRequest, currentUid: string): Promise<string> {
-        if (request.toUid !== currentUid) {
+    async acceptChatRequest(
+        request: ChatRequest,
+        currentUser: UserProfile
+    ): Promise<string> {
+        if (request.toUid !== currentUser.uid) {
             throw new Error("Only the recipient can accept this request.");
         }
 
@@ -198,6 +228,9 @@ export const requestService = {
 
         const reqRef = doc(db, "chatRequests", pairId);
         const chatRef = doc(db, "chats", dmChatId);
+        const notifRef = doc(
+            collection(db, "users", request.fromUid, "notifications")
+        );
 
         const batch = writeBatch(db);
         batch.update(reqRef, {
@@ -221,24 +254,77 @@ export const requestService = {
             lastMessageSenderId: null,
             lastMessageAt: null,
             lastReadAt: {
-                [currentUid]: serverTimestamp(),
+                [currentUser.uid]: serverTimestamp(),
             },
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
         });
+        batch.set(
+            notifRef,
+            buildNotificationPayload(
+                "request_accepted",
+                pairId,
+                currentUser,
+                dmChatId
+            )
+        );
 
         await batch.commit();
         return dmChatId;
     },
 
-    async declineChatRequest(requestId: string): Promise<void> {
-        await updateDoc(doc(db, "chatRequests", requestId), {
+    /**
+     * Atomically marks the request as declined and notifies the sender (`request_declined`).
+     */
+    async declineChatRequest(
+        request: ChatRequest,
+        currentUser: UserProfile
+    ): Promise<void> {
+        if (request.toUid !== currentUser.uid) {
+            throw new Error("Only the recipient can decline this request.");
+        }
+
+        const pairId = getPairId(request.fromUid, request.toUid);
+        const reqRef = doc(db, "chatRequests", pairId);
+        const notifRef = doc(
+            collection(db, "users", request.fromUid, "notifications")
+        );
+
+        const batch = writeBatch(db);
+        batch.update(reqRef, {
             status: "declined",
             updatedAt: serverTimestamp(),
         });
+        batch.set(
+            notifRef,
+            buildNotificationPayload("request_declined", pairId, currentUser)
+        );
+        await batch.commit();
     },
 
-    async cancelChatRequest(requestId: string): Promise<void> {
-        await deleteDoc(doc(db, "chatRequests", requestId));
+    /**
+     * Atomically cancels a pending outgoing request and notifies the recipient (`request_cancelled`).
+     */
+    async cancelChatRequest(
+        request: ChatRequest,
+        currentUser: UserProfile
+    ): Promise<void> {
+        if (request.fromUid !== currentUser.uid) {
+            throw new Error("Only the sender can cancel this request.");
+        }
+
+        const pairId = getPairId(request.fromUid, request.toUid);
+        const reqRef = doc(db, "chatRequests", pairId);
+        const notifRef = doc(
+            collection(db, "users", request.toUid, "notifications")
+        );
+
+        const batch = writeBatch(db);
+        batch.delete(reqRef);
+        batch.set(
+            notifRef,
+            buildNotificationPayload("request_cancelled", pairId, currentUser)
+        );
+        await batch.commit();
     },
 };
