@@ -1,0 +1,67 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isChatParticipant(chatId) {
+      return isSignedIn()
+        && firestore.exists(/databases/(default)/documents/chats/$(chatId))
+        && request.auth.uid in firestore.get(/databases/(default)/documents/chats/$(chatId)).data.participants;
+    }
+
+    function isValidObjectName(fileName) {
+      return fileName.matches('^[a-f0-9-]{36}\\.[a-z0-9]{1,8}$');
+    }
+
+    function isAllowedContentType(contentType) {
+      return contentType is string
+        && contentType.size() >= 3
+        && contentType.size() <= 128
+        && contentType.matches('^[a-z0-9.+-]+/[a-z0-9.+-]+$')
+        && !(contentType in [
+          'text/html',
+          'application/xhtml+xml',
+          'image/svg+xml',
+          'text/javascript',
+          'application/javascript',
+          'application/x-javascript',
+          'application/x-msdownload',
+          'application/x-sh',
+          'application/x-httpd-php'
+        ]);
+    }
+
+    // Chat attachments stored strictly under chats/{chatId}/{senderId}/{uuid}.{ext}
+    match /chats/{chatId}/{senderId}/{fileName} {
+      // Only signed-in participants of the parent chat can read or request download URLs.
+      allow read: if isChatParticipant(chatId);
+
+      // Only the authenticated sender (who is a participant) may upload immutable files <= 25 MB.
+      allow create: if isSignedIn()
+        && request.auth.uid == senderId
+        && isChatParticipant(chatId)
+        && isValidObjectName(fileName)
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 25 * 1024 * 1024
+        && isAllowedContentType(request.resource.contentType);
+
+      // Uploads are immutable to prevent replacing an attachment after it is sent.
+      allow update: if false;
+
+      // Only the original uploader (while still a participant) may delete their uploaded file.
+      allow delete: if isSignedIn()
+        && request.auth.uid == senderId
+        && isChatParticipant(chatId);
+    }
+
+    // Deny all other storage paths by default.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -7,6 +7,7 @@ import {
 } from "firebase/auth";
 
 import { auth } from "../../firebase/config";
+import { storageService } from "./storage.service";
 
 // Uses Google OAuth 2.0 / OpenID Connect via Firebase Auth so Nook never handles
 // or stores user passwords.
@@ -25,6 +26,7 @@ export const authService = {
     },
 
     async logout(): Promise<void> {
+        storageService.clearSession();
         await signOut(auth);
         // Reload clears residual in-memory React state and browser caches for the session.
         window.location.reload();

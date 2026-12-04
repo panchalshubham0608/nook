@@ -945,3 +945,472 @@
         transform: translateY(0);
     }
 }
+
+/* Hidden native file picker */
+.hiddenFileInput {
+    display: none;
+}
+
+/* Composer attach button */
+.attachBtn {
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+    transition: background 0.14s ease, color 0.14s ease;
+}
+
+.attachBtn:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--accent-text);
+}
+
+.attachBtnActive {
+    background: var(--accent-soft);
+    color: var(--accent-text);
+}
+
+.attachBtn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+/* Staged attachment preview banner above composer */
+.stagedBanner {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 8px 10px;
+    margin-bottom: 7px;
+    border-radius: 16px;
+    background: var(--bg-glass);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-xs);
+    animation: replySlideIn 0.16s cubic-bezier(0.2, 0.85, 0.3, 1);
+}
+
+.stagedRow {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.stagedThumb {
+    width: 42px;
+    height: 42px;
+    flex-shrink: 0;
+    border-radius: 11px;
+    object-fit: cover;
+    border: 1px solid var(--border);
+    background: var(--bg-subtle);
+}
+
+.stagedIcon {
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    border-radius: 11px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+}
+
+.stagedMeta {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.stagedName {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.stagedSub {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.uploadTrack {
+    width: 100%;
+    height: 4px;
+    border-radius: var(--radius-pill);
+    background: var(--bg-subtle);
+    overflow: hidden;
+}
+
+.uploadFill {
+    height: 100%;
+    border-radius: var(--radius-pill);
+    background: var(--bubble-sent-bg);
+    transition: width 0.18s ease;
+}
+
+.uploadFillIndeterminate {
+    width: 38%;
+    animation: uploadSlide 1.1s ease-in-out infinite;
+}
+
+@keyframes uploadSlide {
+    0% {
+        transform: translateX(-110%);
+    }
+    100% {
+        transform: translateX(310%);
+    }
+}
+
+/* Message bubble file attachment card (documents, audio, oversized media, and loading fallback) */
+.attachmentCard {
+    width: min(296px, 100%);
+    min-width: 210px;
+    border-radius: 13px;
+    padding: 9px 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: normal;
+    transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.attachmentCardMain {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border-radius: 9px;
+    cursor: pointer;
+    transition: transform 0.1s ease;
+}
+
+.attachmentCardMain:active:not(:disabled) {
+    transform: scale(0.985);
+}
+
+.attachmentCardMain:disabled {
+    cursor: wait;
+}
+
+.attachmentCardMain:focus-visible,
+.attachmentAction:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
+.attachmentCardWithCaption {
+    margin-bottom: 7px;
+}
+
+.attachmentCardSent {
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+}
+
+.attachmentCardSent:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.22);
+}
+
+.attachmentCardReceived {
+    border: 1px solid var(--border);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+}
+
+.attachmentCardReceived:hover:not(:disabled) {
+    background: var(--accent-softer);
+    border-color: var(--accent-soft);
+}
+
+.attachmentIcon {
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    border-radius: 11px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 17px;
+}
+
+.attachmentIconSent {
+    background: rgba(255, 255, 255, 0.2);
+    color: #ffffff;
+}
+
+.attachmentBody {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.attachmentName {
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.attachmentSub {
+    font-size: 11px;
+    line-height: 1.25;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.attachmentCardSent .attachmentSub {
+    color: rgba(240, 253, 250, 0.85);
+}
+
+.attachmentCardReceived .attachmentSub {
+    color: var(--text-secondary);
+}
+
+.attachmentBadge {
+    font-size: 9.5px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    padding: 1px 5px;
+    border-radius: 5px;
+    flex-shrink: 0;
+}
+
+.attachmentCardSent .attachmentBadge {
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+}
+
+.attachmentCardReceived .attachmentBadge {
+    background: var(--bg-subtle);
+    color: var(--text-secondary);
+}
+
+.attachmentAction {
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+
+.attachmentAction:active:not(:disabled) {
+    transform: scale(0.92);
+}
+
+.attachmentAction:disabled {
+    cursor: wait;
+}
+
+.attachmentCardSent .attachmentAction {
+    background: rgba(255, 255, 255, 0.18);
+    color: #f0fdfa;
+}
+
+.attachmentCardSent .attachmentAction:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.3);
+}
+
+.attachmentCardReceived .attachmentAction {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    color: var(--accent-text);
+}
+
+.attachmentCardReceived .attachmentAction:hover:not(:disabled) {
+    background: var(--bg-subtle);
+    border-color: var(--accent);
+}
+
+/* Received / staged attachment category icon tints */
+.attCat_image {
+    background: #ccfbf1;
+    color: #0f766e;
+}
+
+.attCat_pdf {
+    background: #fee2e2;
+    color: #b91c1c;
+}
+
+.attCat_doc {
+    background: #dbeafe;
+    color: #1d4ed8;
+}
+
+.attCat_sheet {
+    background: #dcfce7;
+    color: #15803d;
+}
+
+.attCat_slide {
+    background: #ffedd5;
+    color: #c2410c;
+}
+
+.attCat_audio {
+    background: #f3e8ff;
+    color: #7e22ce;
+}
+
+.attCat_video {
+    background: #e0e7ff;
+    color: #4338ca;
+}
+
+.attCat_archive {
+    background: #fef3c7;
+    color: #b45309;
+}
+
+.attCat_text,
+.attCat_file {
+    background: var(--bg-subtle);
+    color: var(--text-secondary);
+}
+
+/* Additional offset when both reply banner and staged attachment banner are shown */
+.scrollBottomDoubleBanner {
+    bottom: 212px;
+}
+
+.scrollBottomRaisedDoubleBanner {
+    bottom: 274px;
+}
+
+.actionDockDoubleBanner {
+    bottom: 210px;
+}
+
+/* Inline image thumbnail card (rendered only when cached or Drive token is active) */
+.attachmentThumbCard {
+    width: min(280px, 100%);
+    padding: 0;
+    border-radius: 13px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    text-align: left;
+    cursor: pointer;
+    white-space: normal;
+    transition: transform 0.1s ease, opacity 0.14s ease;
+}
+
+.attachmentThumbCard:active:not(:disabled) {
+    transform: scale(0.985);
+}
+
+.attachmentThumbCard:hover:not(:disabled) {
+    opacity: 0.96;
+}
+
+.attachmentThumbMediaWrap {
+    position: relative;
+    width: 100%;
+    overflow: hidden;
+    background: rgba(15, 29, 25, 0.08);
+}
+
+.attachmentThumbImg {
+    display: block;
+    width: 100%;
+    max-height: 220px;
+    min-height: 110px;
+    object-fit: cover;
+    pointer-events: none;
+}
+
+.attachmentPlayOverlay {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: rgba(15, 29, 25, 0.72);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    border: 1.5px solid rgba(255, 255, 255, 0.65);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    padding-left: 2px;
+    pointer-events: none;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+}
+
+.attachmentThumbMeta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    font-size: 11.5px;
+    line-height: 1.25;
+}
+
+.attachmentThumbName {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.attachmentThumbSize {
+    flex-shrink: 0;
+    font-size: 10.5px;
+    opacity: 0.8;
+}
+
+@media (max-width: 480px) {
+    .attachmentCard,
+    .attachmentThumbCard {
+        min-width: 0;
+        width: 100%;
+    }
+}

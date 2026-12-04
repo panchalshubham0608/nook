@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { QueryDocumentSnapshot } from "firebase/firestore";
 import styles from "./ConversationView.module.css";
 import ChatHeader from "./ChatHeader";
+import AttachmentPreviewModal from "../../components/AttachmentPreviewModal";
 import Avatar from "../../components/Avatar";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import EmojiPicker from "../../components/EmojiPicker";
@@ -9,14 +10,28 @@ import SpinnerLoader from "../../components/SpinnerLoader";
 import type { ToastType } from "../../components/Toast";
 import { APP_CONFIG, CHAT_LIMITS } from "../../config/app";
 import type { Chat } from "../../types/chat";
-import type { Message } from "../../types/message";
+import type { Message, MessageAttachment } from "../../types/message";
 import type { UserProfile } from "../../types/user";
 import {
     chatService,
     isChatArchived,
     isChatUnread,
 } from "../../services/firebase/chat.service";
+import {
+    storageService,
+    StorageServiceError,
+} from "../../services/firebase/storage.service";
 import { copyToClipboard } from "../../utils/copyToClipboard";
+import {
+    ACCEPTED_ATTACHMENT_ATTR,
+    formatAttachmentSummary,
+    formatFileSize,
+    getAttachmentVisual,
+    getSafePreviewKind,
+    sanitizeAttachmentFilename,
+    validateAttachmentFile,
+    type ValidatedAttachmentFile,
+} from "../../utils/fileAttachments";
 import {
     formatCopyTimestamp,
     formatDateSeparator,
@@ -117,6 +132,9 @@ interface MessageRowItemProps {
     isMine: boolean;
     isSelected: boolean;
     isHighlighted: boolean;
+    isOpeningAttachment: boolean;
+    isDownloadingAttachment: boolean;
+    thumbnailUrl: string | null;
     selectionMode: boolean;
     groupedWithPrev: boolean;
     showDateDivider: boolean;
@@ -128,6 +146,8 @@ interface MessageRowItemProps {
     onToggleSelect: (id: string) => void;
     onReply: (msg: Message) => void;
     onJumpToMessage: (messageId: string) => void;
+    onOpenAttachment: (msg: Message) => void;
+    onDownloadAttachment: (msg: Message) => void;
 }
 
 function MessageRowItem({
@@ -135,6 +155,9 @@ function MessageRowItem({
     isMine,
     isSelected,
     isHighlighted,
+    isOpeningAttachment,
+    isDownloadingAttachment,
+    thumbnailUrl,
     selectionMode,
     groupedWithPrev,
     showDateDivider,
@@ -146,6 +169,8 @@ function MessageRowItem({
     onToggleSelect,
     onReply,
     onJumpToMessage,
+    onOpenAttachment,
+    onDownloadAttachment,
 }: MessageRowItemProps) {
     const [swipeState, setSwipeState] = useState<{
         offset: number;
@@ -189,7 +214,15 @@ function MessageRowItem({
     const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
         if (selectionMode) return;
         if (e.pointerType === "mouse" && e.button !== 0) return;
-        if (e.target instanceof Element && e.target.closest("button")) return;
+        if (e.target instanceof Element) {
+            const closestButton = e.target.closest("button");
+            if (
+                closestButton &&
+                closestButton.getAttribute("data-allow-gesture") !== "true"
+            ) {
+                return;
+            }
+        }
 
         cancelLongPress();
         longPressTriggeredRef.current = false;
@@ -340,6 +373,13 @@ function MessageRowItem({
     };
 
     const replyTo = msg.replyTo ?? null;
+    const attachment = msg.type === "file" ? (msg.attachment ?? null) : null;
+    const attachmentName = attachment
+        ? sanitizeAttachmentFilename(attachment.name)
+        : "";
+    const attachmentVisual = attachment
+        ? getAttachmentVisual(attachment.mimeType, attachmentName)
+        : null;
     const isSwiping = swipeState !== null;
     const swipeOffset = swipeState?.offset ?? 0;
     const swipeReady = swipeState?.ready ?? false;
@@ -355,6 +395,40 @@ function MessageRowItem({
         }
         if (replyTo) {
             onJumpToMessage(replyTo.messageId);
+        }
+    };
+
+    const isAttachmentBusy = isOpeningAttachment || isDownloadingAttachment;
+
+    const handleAttachmentClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+        e.stopPropagation();
+        if (longPressTriggeredRef.current) {
+            longPressTriggeredRef.current = false;
+            return;
+        }
+        if (swipeSuppressedClickRef.current) {
+            swipeSuppressedClickRef.current = false;
+            return;
+        }
+        if (selectionMode) {
+            onToggleSelect(msg.id);
+            return;
+        }
+        if (attachment && !isAttachmentBusy) {
+            onOpenAttachment(msg);
+        }
+    };
+
+    const handleAttachmentDownloadClick = (
+        e: React.MouseEvent<HTMLButtonElement>
+    ) => {
+        e.stopPropagation();
+        if (selectionMode) {
+            onToggleSelect(msg.id);
+            return;
+        }
+        if (attachment && !isAttachmentBusy) {
+            onDownloadAttachment(msg);
         }
     };
 
@@ -457,7 +531,152 @@ function MessageRowItem({
                                 </span>
                             </button>
                         )}
-                        <span className={styles.messageText}>{msg.text}</span>
+                        {attachment && attachmentVisual && thumbnailUrl ? (
+                            <button
+                                type="button"
+                                data-allow-gesture="true"
+                                className={`${styles.attachmentThumbCard} ${
+                                    isMine
+                                        ? styles.attachmentCardSent
+                                        : styles.attachmentCardReceived
+                                } ${msg.text ? styles.attachmentCardWithCaption : ""}`}
+                                onClick={handleAttachmentClick}
+                                title={`${attachmentName} — tap to view`}
+                                aria-label={`View ${attachmentName} (${formatFileSize(attachment.size)})`}
+                            >
+                                <span className={styles.attachmentThumbMediaWrap}>
+                                    {getSafePreviewKind(attachment.mimeType) ===
+                                    "video" ? (
+                                        <>
+                                            <video
+                                                src={`${thumbnailUrl}#t=0.1`}
+                                                muted
+                                                playsInline
+                                                preload="metadata"
+                                                tabIndex={-1}
+                                                className={
+                                                    styles.attachmentThumbImg
+                                                }
+                                            />
+                                            <span
+                                                className={
+                                                    styles.attachmentPlayOverlay
+                                                }
+                                                aria-hidden="true"
+                                            >
+                                                <i className="fa-solid fa-play" />
+                                            </span>
+                                        </>
+                                    ) : (
+                                        <img
+                                            src={thumbnailUrl}
+                                            alt={attachmentName}
+                                            className={
+                                                styles.attachmentThumbImg
+                                            }
+                                        />
+                                    )}
+                                </span>
+                                <span className={styles.attachmentThumbMeta}>
+                                    <span className={styles.attachmentThumbName}>
+                                        {attachmentName}
+                                    </span>
+                                    <span className={styles.attachmentThumbSize}>
+                                        {formatFileSize(attachment.size)}
+                                    </span>
+                                </span>
+                            </button>
+                        ) : attachment && attachmentVisual ? (
+                            <div
+                                className={`${styles.attachmentCard} ${
+                                    isMine
+                                        ? styles.attachmentCardSent
+                                        : styles.attachmentCardReceived
+                                } ${msg.text ? styles.attachmentCardWithCaption : ""}`}
+                            >
+                                <button
+                                    type="button"
+                                    data-allow-gesture="true"
+                                    className={styles.attachmentCardMain}
+                                    onClick={handleAttachmentClick}
+                                    disabled={isAttachmentBusy}
+                                    title={attachmentName}
+                                    aria-label={`Open ${attachmentName} (${attachmentVisual.badge}, ${formatFileSize(attachment.size)})`}
+                                >
+                                    <span
+                                        className={`${styles.attachmentIcon} ${
+                                            isMine
+                                                ? styles.attachmentIconSent
+                                                : styles[
+                                                      `attCat_${attachmentVisual.category}`
+                                                  ]
+                                        }`}
+                                        aria-hidden="true"
+                                    >
+                                        <i
+                                            className={
+                                                attachmentVisual.iconClass
+                                            }
+                                        />
+                                    </span>
+                                    <span className={styles.attachmentBody}>
+                                        <span className={styles.attachmentName}>
+                                            {attachmentName}
+                                        </span>
+                                        <span className={styles.attachmentSub}>
+                                            <span
+                                                className={
+                                                    styles.attachmentBadge
+                                                }
+                                            >
+                                                {attachmentVisual.badge}
+                                            </span>
+                                            <span>
+                                                {formatFileSize(
+                                                    attachment.size
+                                                )}
+                                                {isDownloadingAttachment
+                                                    ? " · Downloading..."
+                                                    : isOpeningAttachment
+                                                      ? " · Opening..."
+                                                      : ""}
+                                            </span>
+                                        </span>
+                                    </span>
+                                </button>
+                                {attachment.provider === "firebase_storage" && (
+                                    <button
+                                        type="button"
+                                        className={styles.attachmentAction}
+                                        onClick={handleAttachmentDownloadClick}
+                                        disabled={isAttachmentBusy}
+                                        title={`Download ${attachmentName}`}
+                                        aria-label={`Download ${attachmentName} (${formatFileSize(attachment.size)})`}
+                                    >
+                                        {isAttachmentBusy ? (
+                                            <SpinnerLoader
+                                                size={12}
+                                                color={
+                                                    isMine
+                                                        ? "#ffffff"
+                                                        : "#0d9488"
+                                                }
+                                            />
+                                        ) : (
+                                            <i
+                                                className="fa-solid fa-download"
+                                                aria-hidden="true"
+                                            />
+                                        )}
+                                    </button>
+                                )}
+                            </div>
+                        ) : null}
+                        {msg.text && (
+                            <span className={styles.messageText}>
+                                {msg.text}
+                            </span>
+                        )}
                         <span className={styles.timestamp}>
                             {formatMessageTime(msg.createdAt)}
                         </span>
@@ -496,11 +715,31 @@ export default function ConversationView({
     const [highlightedMessageId, setHighlightedMessageId] = useState<
         string | null
     >(null);
+    const [stagedFile, setStagedFile] = useState<{
+        validated: ValidatedAttachmentFile;
+        localPreviewUrl: string | null;
+    } | null>(null);
+    const [uploadPercent, setUploadPercent] = useState<number | null>(null);
+    const [openingMessageId, setOpeningMessageId] = useState<string | null>(
+        null
+    );
+    const [downloadingMessageId, setDownloadingMessageId] = useState<
+        string | null
+    >(null);
+    const [previewModal, setPreviewModal] = useState<{
+        attachment: MessageAttachment;
+        fileUrl: string;
+    } | null>(null);
+    const [thumbnailUrls, setThumbnailUrls] = useState<Record<string, string>>(
+        {}
+    );
 
     const messagesContainerRef = useRef<HTMLDivElement>(null);
     const bottomRef = useRef<HTMLDivElement>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const composerAnchorRef = useRef<HTMLDivElement>(null);
+    const fileInputRef = useRef<HTMLInputElement>(null);
+    const stagedPreviewUrlRef = useRef<string | null>(null);
     const oldestDocRef = useRef<QueryDocumentSnapshot | null>(null);
     const hasPaginatedRef = useRef(false);
     const hasInitialScrollRef = useRef(false);
@@ -581,19 +820,62 @@ export default function ConversationView({
         };
     }, [chat.id, onShowToast]);
 
-    // Clear any pending highlight timer on unmount.
+    // Clear any pending highlight timer and staged preview blob URL on unmount.
     useEffect(() => {
         return () => {
             if (highlightTimerRef.current) {
                 clearTimeout(highlightTimerRef.current);
             }
+            if (stagedPreviewUrlRef.current) {
+                URL.revokeObjectURL(stagedPreviewUrlRef.current);
+                stagedPreviewUrlRef.current = null;
+            }
         };
     }, []);
 
-    // Press Escape to exit multi-select mode or cancel an active reply.
+    // Automatically resolve authenticated Firebase Storage URLs for inline image/video
+    // previews (both sent and received) with zero extra permission prompts.
     useEffect(() => {
-        if (showEmojiPicker || pendingDeleteIds.length > 0) return;
-        if (!selectionMode && !replyingTo) return;
+        let cancelled = false;
+        const candidates = messages.filter(
+            (m): m is Message & { attachment: MessageAttachment } =>
+                m.type === "file" &&
+                m.attachment != null &&
+                m.attachment.provider === "firebase_storage" &&
+                typeof m.attachment.storagePath === "string" &&
+                storageService.shouldAutoLoadInlinePreview(m.attachment) &&
+                storageService.getCachedAttachmentUrl(
+                    m.attachment.storagePath
+                ) === null
+        );
+
+        for (const msg of candidates) {
+            const path = msg.attachment.storagePath;
+            void storageService
+                .getAttachmentUrl(path)
+                .then((url) => {
+                    if (!cancelled) {
+                        setThumbnailUrls((prev) =>
+                            prev[path] === url ? prev : { ...prev, [path]: url }
+                        );
+                    }
+                })
+                .catch(() => {
+                    // Keep clean metadata preview card if a file cannot be fetched.
+                });
+        }
+
+        return () => {
+            cancelled = true;
+        };
+    }, [messages]);
+
+    // Press Escape to exit multi-select mode, cancel an active reply, or drop a staged file.
+    useEffect(() => {
+        if (showEmojiPicker || pendingDeleteIds.length > 0 || previewModal) {
+            return;
+        }
+        if (!selectionMode && !replyingTo && !stagedFile) return;
 
         const handleKeyDown = (e: KeyboardEvent) => {
             if (e.key !== "Escape") return;
@@ -602,12 +884,26 @@ export default function ConversationView({
                 setSelectedMessages(new Set());
             } else if (replyingTo) {
                 setReplyingTo(null);
+            } else if (stagedFile && !sending) {
+                if (stagedPreviewUrlRef.current) {
+                    URL.revokeObjectURL(stagedPreviewUrlRef.current);
+                    stagedPreviewUrlRef.current = null;
+                }
+                setStagedFile(null);
             }
         };
 
         window.addEventListener("keydown", handleKeyDown);
         return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [selectionMode, replyingTo, showEmojiPicker, pendingDeleteIds.length]);
+    }, [
+        selectionMode,
+        replyingTo,
+        stagedFile,
+        sending,
+        showEmojiPicker,
+        pendingDeleteIds.length,
+        previewModal,
+    ]);
 
     // Mark active chat as read whenever it has unread messages.
     useEffect(() => {
@@ -729,15 +1025,218 @@ export default function ConversationView({
         bottomRef.current?.scrollIntoView({ behavior: "smooth" });
     };
 
+    const clearStagedFile = () => {
+        if (stagedPreviewUrlRef.current) {
+            URL.revokeObjectURL(stagedPreviewUrlRef.current);
+            stagedPreviewUrlRef.current = null;
+        }
+        setStagedFile(null);
+        setUploadPercent(null);
+        if (fileInputRef.current) {
+            fileInputRef.current.value = "";
+        }
+    };
+
+    const closePreviewModal = () => {
+        setPreviewModal(null);
+    };
+
+    const handleFilePicked = async (
+        e: React.ChangeEvent<HTMLInputElement>
+    ) => {
+        const picked = e.target.files?.[0];
+        // Reset input immediately so picking the same file again triggers onChange.
+        e.target.value = "";
+        if (!picked) return;
+
+        const result = await validateAttachmentFile(picked);
+        if (!result.ok) {
+            onShowToast(result.error, "error");
+            return;
+        }
+
+        if (stagedPreviewUrlRef.current) {
+            URL.revokeObjectURL(stagedPreviewUrlRef.current);
+            stagedPreviewUrlRef.current = null;
+        }
+
+        const previewKind = getSafePreviewKind(result.value.mimeType);
+        const localPreviewUrl =
+            previewKind === "image"
+                ? URL.createObjectURL(result.value.file)
+                : null;
+        stagedPreviewUrlRef.current = localPreviewUrl;
+
+        setStagedFile({ validated: result.value, localPreviewUrl });
+        setShowEmojiPicker(false);
+        requestAnimationFrame(() => {
+            textareaRef.current?.focus();
+        });
+    };
+
+    const handleOpenAttachment = (msg: Message) => {
+        if (msg.type !== "file" || !msg.attachment) return;
+        const attachment = msg.attachment;
+        if (
+            attachment.provider !== "firebase_storage" ||
+            !attachment.storagePath
+        ) {
+            onShowToast("This attachment format is no longer supported.", "info");
+            return;
+        }
+
+        const cachedUrl = storageService.getCachedAttachmentUrl(
+            attachment.storagePath
+        );
+        if (cachedUrl) {
+            setPreviewModal({ attachment, fileUrl: cachedUrl });
+            return;
+        }
+
+        if (openingMessageId) return;
+        setOpeningMessageId(msg.id);
+
+        void (async () => {
+            try {
+                const fileUrl = await storageService.getAttachmentUrl(
+                    attachment.storagePath
+                );
+                const kind = getSafePreviewKind(attachment.mimeType);
+                if (kind === "image" || kind === "video") {
+                    setThumbnailUrls((prev) =>
+                        prev[attachment.storagePath] === fileUrl
+                            ? prev
+                            : { ...prev, [attachment.storagePath]: fileUrl }
+                    );
+                }
+                setPreviewModal({ attachment, fileUrl });
+            } catch (error) {
+                const message =
+                    error instanceof StorageServiceError
+                        ? error.message
+                        : "Could not open attachment.";
+                onShowToast(message, "error");
+            } finally {
+                setOpeningMessageId(null);
+            }
+        })();
+    };
+
+    const handleDownloadAttachment = (msg: Message) => {
+        if (msg.type !== "file" || !msg.attachment) return;
+        const attachment = msg.attachment;
+        if (
+            attachment.provider !== "firebase_storage" ||
+            !attachment.storagePath
+        ) {
+            onShowToast("This attachment format is no longer supported.", "info");
+            return;
+        }
+
+        if (downloadingMessageId) return;
+        setDownloadingMessageId(msg.id);
+
+        void (async () => {
+            try {
+                await storageService.downloadAttachmentToDevice(attachment);
+                const kind = getSafePreviewKind(attachment.mimeType);
+                if (kind === "image" || kind === "video") {
+                    const cachedUrl = storageService.getCachedAttachmentUrl(
+                        attachment.storagePath
+                    );
+                    if (cachedUrl) {
+                        setThumbnailUrls((prev) =>
+                            prev[attachment.storagePath] === cachedUrl
+                                ? prev
+                                : { ...prev, [attachment.storagePath]: cachedUrl }
+                        );
+                    }
+                }
+            } catch (error) {
+                const message =
+                    error instanceof StorageServiceError
+                        ? error.message
+                        : "Could not download attachment.";
+                onShowToast(message, "error");
+            } finally {
+                setDownloadingMessageId(null);
+            }
+        })();
+    };
+
     const handleSend = async () => {
         const trimmed = draft.trim();
-        if (!trimmed || sending) return;
+        if ((!trimmed && !stagedFile) || sending) return;
 
         if (trimmed.length > CHAT_LIMITS.maxMessageLength) {
             onShowToast(
                 `Message cannot exceed ${CHAT_LIMITS.maxMessageLength} characters.`,
                 "error"
             );
+            return;
+        }
+
+        const replyPayload = replyingTo
+            ? {
+                  messageId: replyingTo.id,
+                  senderId: replyingTo.senderId,
+                  text:
+                      replyingTo.type === "file" && replyingTo.attachment
+                          ? formatAttachmentSummary(
+                                replyingTo.attachment,
+                                replyingTo.text
+                            )
+                          : replyingTo.text,
+              }
+            : null;
+
+        if (stagedFile) {
+            let uploadedPath: string | null = null;
+            try {
+                setSending(true);
+                setUploadPercent(0);
+                setShowEmojiPicker(false);
+                shouldStickToBottomRef.current = true;
+
+                const uploadedAttachment =
+                    await storageService.uploadAttachment({
+                        chatId: chat.id,
+                        senderId: currentUser.uid,
+                        validated: stagedFile.validated,
+                        onProgress: (percent) => {
+                            setUploadPercent(percent);
+                        },
+                    });
+                uploadedPath = uploadedAttachment.storagePath;
+
+                await chatService.sendFileMessage(
+                    chat.id,
+                    currentUser.uid,
+                    uploadedAttachment,
+                    trimmed,
+                    replyPayload
+                );
+
+                clearStagedFile();
+                setDraft("");
+                setReplyingTo(null);
+                requestAnimationFrame(() => {
+                    bottomRef.current?.scrollIntoView({ behavior: "auto" });
+                });
+            } catch (error) {
+                if (uploadedPath) {
+                    // Roll back the uploaded file if writing the Firestore message failed.
+                    void storageService.deleteAttachmentQuietly(uploadedPath);
+                }
+                const message =
+                    error instanceof StorageServiceError
+                        ? error.message
+                        : "Failed to upload or send attachment.";
+                onShowToast(message, "error");
+            } finally {
+                setUploadPercent(null);
+                setSending(false);
+            }
             return;
         }
 
@@ -748,13 +1247,7 @@ export default function ConversationView({
                 chat.id,
                 trimmed,
                 currentUser.uid,
-                replyingTo
-                    ? {
-                          messageId: replyingTo.id,
-                          senderId: replyingTo.senderId,
-                          text: replyingTo.text,
-                      }
-                    : null
+                replyPayload
             );
             setDraft("");
             setReplyingTo(null);
@@ -875,20 +1368,26 @@ export default function ConversationView({
 
         if (filtered.length === 0) return;
 
+        const formatCopyLine = (m: Message) =>
+            m.type === "file" && m.attachment
+                ? formatAttachmentSummary(m.attachment, m.text)
+                : m.text;
+
         const textToCopy =
             filtered.length === 1
-                ? filtered[0].text
+                ? formatCopyLine(filtered[0])
                 : filtered
                       .map((m) => {
                           const ts = formatCopyTimestamp(m.createdAt);
+                          const body = formatCopyLine(m);
                           if (isSelf) {
-                              return `[${ts}] ${m.text}`;
+                              return `[${ts}] ${body}`;
                           }
                           const senderName =
                               m.senderId === currentUser.uid
                                   ? currentUser.displayName
                                   : peerProfile?.displayName ?? "User";
-                          return `[${ts}] ${senderName}: ${m.text}`;
+                          return `[${ts}] ${senderName}: ${body}`;
                       })
                       .join("\n");
 
@@ -909,8 +1408,23 @@ export default function ConversationView({
         const idsToDelete = pendingDeleteIds;
         if (idsToDelete.length === 0) return;
 
+        const storagePaths = idsToDelete
+            .map((id) => messageMap.get(id))
+            .filter(
+                (m): m is Message & { attachment: MessageAttachment } =>
+                    m != null &&
+                    m.type === "file" &&
+                    m.attachment?.provider === "firebase_storage" &&
+                    typeof m.attachment.storagePath === "string"
+            )
+            .map((m) => m.attachment.storagePath);
+
         try {
-            await chatService.deleteMessages(chat.id, idsToDelete);
+            await chatService.deleteMessages(
+                chat.id,
+                idsToDelete,
+                storagePaths
+            );
             const deletedSet = new Set(idsToDelete);
             setOlderMessages((prev) =>
                 prev.filter((m) => !deletedSet.has(m.id))
@@ -954,6 +1468,51 @@ export default function ConversationView({
         : getDmIcebreakers(peerFirstName);
 
     const deleteCount = pendingDeleteIds.length;
+    const deletingHasAttachment = pendingDeleteIds.some(
+        (id) => messageMap.get(id)?.type === "file"
+    );
+    const deleteDialogMessage =
+        deleteCount === 1
+            ? deletingHasAttachment
+                ? "Delete this message and its attached file? This cannot be undone."
+                : "Delete this message? This cannot be undone."
+            : deletingHasAttachment
+              ? `Delete ${deleteCount} selected messages and their attached files? This cannot be undone.`
+              : `Delete ${deleteCount} selected messages? This cannot be undone.`;
+
+    const bannerCount = (replyingTo ? 1 : 0) + (stagedFile ? 1 : 0);
+    const stagedVisual = stagedFile
+        ? getAttachmentVisual(
+              stagedFile.validated.mimeType,
+              stagedFile.validated.sanitizedName
+          )
+        : null;
+    const uploadLabel =
+        uploadPercent !== null
+            ? uploadPercent > 0
+                ? `Uploading… ${uploadPercent}%`
+                : "Starting upload..."
+            : null;
+
+    const scrollBottomOffsetClass =
+        selectionMode && bannerCount >= 2
+            ? styles.scrollBottomRaisedDoubleBanner
+            : selectionMode && bannerCount === 1
+              ? styles.scrollBottomRaisedWithReply
+              : selectionMode
+                ? styles.scrollBottomRaised
+                : bannerCount >= 2
+                  ? styles.scrollBottomDoubleBanner
+                  : bannerCount === 1
+                    ? styles.scrollBottomWithReply
+                    : "";
+
+    const actionDockOffsetClass =
+        bannerCount >= 2
+            ? styles.actionDockDoubleBanner
+            : bannerCount === 1
+              ? styles.actionDockWithReply
+              : "";
 
     return (
         <section className={styles.container} aria-label={headerTitle}>
@@ -978,16 +1537,21 @@ export default function ConversationView({
             <ConfirmDialog
                 open={deleteCount > 0}
                 title={deleteCount === 1 ? "Delete message?" : "Delete messages?"}
-                message={
-                    deleteCount === 1
-                        ? "Delete this message? This cannot be undone."
-                        : `Delete ${deleteCount} selected messages? This cannot be undone.`
-                }
+                message={deleteDialogMessage}
                 confirmText="Delete"
                 cancelText="Cancel"
                 onConfirm={() => void confirmDelete()}
                 onCancel={() => setPendingDeleteIds([])}
             />
+
+            {previewModal && (
+                <AttachmentPreviewModal
+                    attachment={previewModal.attachment}
+                    fileUrl={previewModal.fileUrl}
+                    onClose={closePreviewModal}
+                    onDownloadError={(msg) => onShowToast(msg, "error")}
+                />
+            )}
 
             <div
                 className={styles.messages}
@@ -1134,6 +1698,22 @@ export default function ConversationView({
                                 : peerProfile?.displayName ?? "Direct Message"
                             : "";
 
+                        const previewKind =
+                            msg.type === "file" && msg.attachment != null
+                                ? getSafePreviewKind(msg.attachment.mimeType)
+                                : "none";
+                        const hasInlineThumbKind =
+                            previewKind === "image" || previewKind === "video";
+                        const thumbnailUrl =
+                            hasInlineThumbKind &&
+                            msg.attachment?.provider === "firebase_storage" &&
+                            typeof msg.attachment.storagePath === "string"
+                                ? thumbnailUrls[msg.attachment.storagePath] ??
+                                  storageService.getCachedAttachmentUrl(
+                                      msg.attachment.storagePath
+                                  )
+                                : null;
+
                         return (
                             <MessageRowItem
                                 key={msg.id}
@@ -1141,6 +1721,13 @@ export default function ConversationView({
                                 isMine={isMine}
                                 isSelected={selectedMessages.has(msg.id)}
                                 isHighlighted={highlightedMessageId === msg.id}
+                                isOpeningAttachment={
+                                    openingMessageId === msg.id
+                                }
+                                isDownloadingAttachment={
+                                    downloadingMessageId === msg.id
+                                }
+                                thumbnailUrl={thumbnailUrl}
                                 selectionMode={selectionMode}
                                 groupedWithPrev={groupedWithPrev}
                                 showDateDivider={showDateDivider}
@@ -1152,6 +1739,8 @@ export default function ConversationView({
                                 onToggleSelect={toggleSelect}
                                 onReply={handleStartReply}
                                 onJumpToMessage={handleJumpToMessage}
+                                onOpenAttachment={handleOpenAttachment}
+                                onDownloadAttachment={handleDownloadAttachment}
                             />
                         );
                     })
@@ -1162,15 +1751,7 @@ export default function ConversationView({
             {showScrollBottom && (
                 <button
                     type="button"
-                    className={`${styles.scrollBottomBtn} ${
-                        selectionMode && replyingTo
-                            ? styles.scrollBottomRaisedWithReply
-                            : selectionMode
-                              ? styles.scrollBottomRaised
-                              : replyingTo
-                                ? styles.scrollBottomWithReply
-                                : ""
-                    }`}
+                    className={`${styles.scrollBottomBtn} ${scrollBottomOffsetClass}`}
                     onClick={handleScrollToBottom}
                     aria-label="Scroll to latest messages"
                     title="Jump to latest"
@@ -1181,7 +1762,7 @@ export default function ConversationView({
 
             {selectionMode && (
                 <div
-                    className={`${styles.actionDockWrap} ${replyingTo ? styles.actionDockWithReply : ""}`}
+                    className={`${styles.actionDockWrap} ${actionDockOffsetClass}`}
                 >
                     {!canDeleteSelected && (
                         <span className={styles.dockHint}>
@@ -1318,9 +1899,15 @@ export default function ConversationView({
                                           headerTitle}
                                 </span>
                                 <span className={styles.replyBannerText}>
-                                    {replyingTo.text
-                                        .replace(/\s+/g, " ")
-                                        .trim()}
+                                    {replyingTo.type === "file" &&
+                                    replyingTo.attachment
+                                        ? formatAttachmentSummary(
+                                              replyingTo.attachment,
+                                              replyingTo.text
+                                          )
+                                        : replyingTo.text
+                                              .replace(/\s+/g, " ")
+                                              .trim()}
                                 </span>
                             </div>
                             <button
@@ -1337,6 +1924,95 @@ export default function ConversationView({
                             </button>
                         </div>
                     )}
+                    {stagedFile && stagedVisual && (
+                        <div
+                            className={styles.stagedBanner}
+                            role="status"
+                            aria-live="polite"
+                        >
+                            <div className={styles.stagedRow}>
+                                {stagedFile.localPreviewUrl ? (
+                                    <img
+                                        src={stagedFile.localPreviewUrl}
+                                        alt={stagedFile.validated.sanitizedName}
+                                        className={styles.stagedThumb}
+                                    />
+                                ) : (
+                                    <span
+                                        className={`${styles.stagedIcon} ${styles[`attCat_${stagedVisual.category}`]}`}
+                                        aria-hidden="true"
+                                    >
+                                        <i className={stagedVisual.iconClass} />
+                                    </span>
+                                )}
+                                <div className={styles.stagedMeta}>
+                                    <span
+                                        className={styles.stagedName}
+                                        title={
+                                            stagedFile.validated.sanitizedName
+                                        }
+                                    >
+                                        {stagedFile.validated.sanitizedName}
+                                    </span>
+                                    <span className={styles.stagedSub}>
+                                        {uploadLabel ??
+                                            `${stagedVisual.badge} · ${formatFileSize(stagedFile.validated.size)} · Ready to send`}
+                                    </span>
+                                </div>
+                                {!sending && (
+                                    <button
+                                        type="button"
+                                        className={styles.replyBannerClose}
+                                        onClick={clearStagedFile}
+                                        aria-label="Remove attachment"
+                                        title="Remove attachment (Esc)"
+                                    >
+                                        <i
+                                            className="fa-solid fa-xmark"
+                                            aria-hidden="true"
+                                        />
+                                    </button>
+                                )}
+                            </div>
+                            {uploadPercent !== null && (
+                                <div
+                                    className={styles.uploadTrack}
+                                    role="progressbar"
+                                    aria-valuemin={0}
+                                    aria-valuemax={100}
+                                    aria-valuenow={
+                                        uploadPercent > 0
+                                            ? uploadPercent
+                                            : undefined
+                                    }
+                                >
+                                    <div
+                                        className={`${styles.uploadFill} ${
+                                            uploadPercent === 0
+                                                ? styles.uploadFillIndeterminate
+                                                : ""
+                                        }`}
+                                        style={
+                                            uploadPercent > 0
+                                                ? {
+                                                      width: `${uploadPercent}%`,
+                                                  }
+                                                : undefined
+                                        }
+                                    />
+                                </div>
+                            )}
+                        </div>
+                    )}
+                    <input
+                        ref={fileInputRef}
+                        type="file"
+                        className={styles.hiddenFileInput}
+                        accept={ACCEPTED_ATTACHMENT_ATTR}
+                        onChange={(e) => void handleFilePicked(e)}
+                        tabIndex={-1}
+                        aria-hidden="true"
+                    />
                     <div className={styles.inputContainer}>
                         <button
                             type="button"
@@ -1360,17 +2036,32 @@ export default function ConversationView({
                                 aria-hidden="true"
                             />
                         </button>
+                        <button
+                            type="button"
+                            className={`${styles.attachBtn} ${stagedFile ? styles.attachBtnActive : ""}`}
+                            onClick={() => fileInputRef.current?.click()}
+                            disabled={sending}
+                            aria-label="Attach a file"
+                            title="Attach file (up to 25 MB)"
+                        >
+                            <i
+                                className="fa-solid fa-paperclip"
+                                aria-hidden="true"
+                            />
+                        </button>
                         <textarea
                             ref={textareaRef}
                             className={styles.chatInput}
                             placeholder={
-                                replyingTo
-                                    ? isSelf
-                                        ? "Write a reply..."
-                                        : `Reply to ${replyingTo.senderId === currentUser.uid ? "yourself" : peerFirstName}...`
-                                    : isSelf
-                                      ? "Write a note to yourself..."
-                                      : `Message ${headerTitle}...`
+                                stagedFile
+                                    ? "Add a caption (optional)..."
+                                    : replyingTo
+                                      ? isSelf
+                                          ? "Write a reply..."
+                                          : `Reply to ${replyingTo.senderId === currentUser.uid ? "yourself" : peerFirstName}...`
+                                      : isSelf
+                                        ? "Write a note to yourself..."
+                                        : `Message ${headerTitle}...`
                             }
                             value={draft}
                             rows={1}
@@ -1382,8 +2073,10 @@ export default function ConversationView({
                             type="button"
                             className={styles.sendBtn}
                             onClick={() => void handleSend()}
-                            disabled={!draft.trim() || sending}
-                            aria-label="Send message"
+                            disabled={(!draft.trim() && !stagedFile) || sending}
+                            aria-label={
+                                stagedFile ? "Upload and send file" : "Send message"
+                            }
                         >
                             {sending ? (
                                 <SpinnerLoader size={16} />

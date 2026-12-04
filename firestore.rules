@@ -427,6 +427,7 @@ service cloud.firestore {
             'type',
             'text',
             'senderId',
+            'attachment',
             'replyTo',
             'createdAt',
             'expiresAt'
@@ -438,11 +439,67 @@ service cloud.firestore {
             'createdAt',
             'expiresAt'
           ])
-          && request.resource.data.type == 'text'
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.text is string
-          && request.resource.data.text.trim().size() >= 1
           && request.resource.data.text.size() <= 4000
+          && (
+            (
+              request.resource.data.type == 'text'
+              && request.resource.data.text.trim().size() >= 1
+              && (
+                !request.resource.data.keys().hasAny(['attachment'])
+                || request.resource.data.attachment == null
+              )
+            )
+            || (
+              request.resource.data.type == 'file'
+              && request.resource.data.keys().hasAny(['attachment'])
+              && request.resource.data.attachment is map
+              && request.resource.data.attachment.keys().hasOnly([
+                'provider',
+                'storagePath',
+                'name',
+                'mimeType',
+                'size'
+              ])
+              && request.resource.data.attachment.keys().hasAll([
+                'provider',
+                'storagePath',
+                'name',
+                'mimeType',
+                'size'
+              ])
+              && request.resource.data.attachment.provider == 'firebase_storage'
+              && request.resource.data.attachment.storagePath is string
+              && request.resource.data.attachment.storagePath.size() <= 320
+              && request.resource.data.attachment.storagePath.split('/').size() == 4
+              && request.resource.data.attachment.storagePath.split('/')[0] == 'chats'
+              && request.resource.data.attachment.storagePath.split('/')[1] == chatId
+              && request.resource.data.attachment.storagePath.split('/')[2] == request.auth.uid
+              && request.resource.data.attachment.storagePath.split('/')[3].matches('^[a-f0-9-]{36}\\.[a-z0-9]{1,8}$')
+              && request.resource.data.attachment.name is string
+              && request.resource.data.attachment.name.trim().size() >= 1
+              && request.resource.data.attachment.name.size() <= 180
+              && request.resource.data.attachment.mimeType is string
+              && request.resource.data.attachment.mimeType.size() >= 3
+              && request.resource.data.attachment.mimeType.size() <= 128
+              && request.resource.data.attachment.mimeType.matches('^[a-z0-9.+-]+/[a-z0-9.+-]+$')
+              && !(request.resource.data.attachment.mimeType in [
+                'text/html',
+                'application/xhtml+xml',
+                'image/svg+xml',
+                'text/javascript',
+                'application/javascript',
+                'application/x-javascript',
+                'application/x-msdownload',
+                'application/x-sh',
+                'application/x-httpd-php'
+              ])
+              && request.resource.data.attachment.size is int
+              && request.resource.data.attachment.size >= 1
+              && request.resource.data.attachment.size <= 26214400
+            )
+          )
           && (
             !request.resource.data.keys().hasAny(['replyTo'])
             || request.resource.data.replyTo == null

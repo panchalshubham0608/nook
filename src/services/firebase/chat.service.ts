@@ -21,9 +21,15 @@ import {
 import { CHAT_LIMITS, MESSAGE_RETENTION_DAYS } from "../../config/app";
 import { db } from "../../firebase/firestore";
 import type { Chat } from "../../types/chat";
-import type { Message, MessageReply } from "../../types/message";
+import type {
+    Message,
+    MessageAttachment,
+    MessageReply,
+} from "../../types/message";
 import type { UserProfile } from "../../types/user";
 import { getSelfChatId } from "../../utils/chatIds";
+import { formatAttachmentSummary } from "../../utils/fileAttachments";
+import { storageService } from "./storage.service";
 
 const MS_PER_DAY = 86_400_000;
 
@@ -259,6 +265,70 @@ export const chatService = {
         await batch.commit();
     },
 
+    async sendFileMessage(
+        chatId: string,
+        senderId: string,
+        attachment: MessageAttachment,
+        rawCaption = "",
+        replyTo?: MessageReply | null
+    ): Promise<void> {
+        const caption = rawCaption.trim();
+        if (caption.length > CHAT_LIMITS.maxMessageLength) {
+            throw new Error(
+                `Message cannot exceed ${CHAT_LIMITS.maxMessageLength} characters.`
+            );
+        }
+
+        const chatRef = doc(db, "chats", chatId);
+        const messageRef = doc(collection(db, "chats", chatId, "messages"));
+
+        const sanitizedReplyText = replyTo
+            ? replyTo.text.replace(/\s+/g, " ").trim()
+            : "";
+        const replyPayload: MessageReply | undefined =
+            replyTo && sanitizedReplyText
+                ? {
+                      messageId: replyTo.messageId,
+                      senderId: replyTo.senderId,
+                      text:
+                          sanitizedReplyText.length <=
+                          CHAT_LIMITS.replyPreviewMaxLength
+                              ? sanitizedReplyText
+                              : `${sanitizedReplyText.slice(0, CHAT_LIMITS.replyPreviewMaxLength - 1)}…`,
+                  }
+                : undefined;
+
+        const preview = buildPreviewText(
+            formatAttachmentSummary(attachment, caption)
+        );
+
+        const batch = writeBatch(db);
+        batch.set(messageRef, {
+            type: "file",
+            text: caption,
+            senderId,
+            attachment: {
+                provider: attachment.provider,
+                storagePath: attachment.storagePath,
+                name: attachment.name,
+                mimeType: attachment.mimeType,
+                size: Math.trunc(attachment.size),
+            },
+            ...(replyPayload ? { replyTo: replyPayload } : {}),
+            createdAt: serverTimestamp(),
+            expiresAt: computeExpiresAt(),
+        });
+        batch.update(chatRef, {
+            lastMessageText: preview,
+            lastMessageSenderId: senderId,
+            lastMessageAt: serverTimestamp(),
+            [`lastReadAt.${senderId}`]: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+        });
+
+        await batch.commit();
+    },
+
     async markChatAsRead(chatId: string, uid: string): Promise<void> {
         await updateDoc(doc(db, "chats", chatId), {
             [`lastReadAt.${uid}`]: serverTimestamp(),
@@ -275,7 +345,11 @@ export const chatService = {
         });
     },
 
-    async deleteMessages(chatId: string, ids: string[]): Promise<void> {
+    async deleteMessages(
+        chatId: string,
+        ids: string[],
+        storagePaths: string[] = []
+    ): Promise<void> {
         if (ids.length === 0) return;
 
         const messagesRef = collection(db, "chats", chatId, "messages");
@@ -284,6 +358,12 @@ export const chatService = {
             batch.delete(doc(messagesRef, id));
         });
         await batch.commit();
+
+        if (storagePaths.length > 0) {
+            void Promise.allSettled(
+                storagePaths.map((p) => storageService.deleteAttachmentQuietly(p))
+            );
+        }
 
         // Refresh sidebar preview from the latest remaining message.
         const latestQuery = query(
@@ -305,8 +385,13 @@ export const chatService = {
         }
 
         const latest = latestSnap.docs[0].data() as Omit<Message, "id">;
+        const latestPreview =
+            latest.type === "file" && latest.attachment
+                ? formatAttachmentSummary(latest.attachment, latest.text)
+                : latest.text;
+
         await updateDoc(chatRef, {
-            lastMessageText: buildPreviewText(latest.text),
+            lastMessageText: buildPreviewText(latestPreview),
             lastMessageSenderId: latest.senderId,
             lastMessageAt: latest.createdAt ?? serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -332,11 +417,25 @@ export const chatService = {
         const snap = await getDocs(expiredQuery);
         if (snap.empty) return 0;
 
+        const expiredStoragePaths: string[] = [];
         const batch = writeBatch(db);
         snap.docs.forEach((docSnap) => {
+            const data = docSnap.data() as Partial<Message>;
+            if (data.type === "file" && data.attachment?.storagePath) {
+                expiredStoragePaths.push(data.attachment.storagePath);
+            }
             batch.delete(docSnap.ref);
         });
         await batch.commit();
+
+        if (expiredStoragePaths.length > 0) {
+            void Promise.allSettled(
+                expiredStoragePaths.map((p) =>
+                    storageService.deleteAttachmentQuietly(p)
+                )
+            );
+        }
+
         return snap.size;
     },
 };

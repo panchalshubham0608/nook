@@ -26,6 +26,8 @@ export const CHAT_LIMITS = {
     maxMessageLength: 4000,
     previewMaxLength: 120,
     replyPreviewMaxLength: 160,
+    maxAttachmentBytes: 25 * 1024 * 1024,
+    maxAttachmentNameLength: 180,
     minUsernameLength: 3,
     maxUsernameLength: 20,
     maxDisplayNameLength: 40,
