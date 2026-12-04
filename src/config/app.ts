@@ -25,6 +25,7 @@ export const CHAT_LIMITS = {
     pageSize: 30,
     maxMessageLength: 4000,
     previewMaxLength: 120,
+    replyPreviewMaxLength: 160,
     minUsernameLength: 3,
     maxUsernameLength: 20,
     maxDisplayNameLength: 40,

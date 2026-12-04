@@ -30,6 +30,9 @@ interface ConversationViewProps {
 
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
 const MAX_COMPOSER_HEIGHT = 132;
+const SWIPE_LOCK_PX = 10;
+const SWIPE_TRIGGER_PX = 48;
+const SWIPE_MAX_PX = 68;
 
 const SELF_STARTERS = [
     "📌 Today's top 3 tasks:",
@@ -104,6 +107,364 @@ function getGroupRadiusClass(
     return styles.recvSingle;
 }
 
+interface MessageRowItemProps {
+    msg: Message;
+    isMine: boolean;
+    isSelected: boolean;
+    isHighlighted: boolean;
+    selectionMode: boolean;
+    groupedWithPrev: boolean;
+    showDateDivider: boolean;
+    showPeerAvatar: boolean;
+    peerInitials: string;
+    radiusClass: string;
+    replySenderLabel: string;
+    onEnterSelection: (id: string) => void;
+    onToggleSelect: (id: string) => void;
+    onReply: (msg: Message) => void;
+    onJumpToMessage: (messageId: string) => void;
+}
+
+function MessageRowItem({
+    msg,
+    isMine,
+    isSelected,
+    isHighlighted,
+    selectionMode,
+    groupedWithPrev,
+    showDateDivider,
+    showPeerAvatar,
+    peerInitials,
+    radiusClass,
+    replySenderLabel,
+    onEnterSelection,
+    onToggleSelect,
+    onReply,
+    onJumpToMessage,
+}: MessageRowItemProps) {
+    const [swipeState, setSwipeState] = useState<{
+        offset: number;
+        ready: boolean;
+    } | null>(null);
+
+    const longPressTriggeredRef = useRef(false);
+    const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+        null
+    );
+    const swipeRef = useRef<{
+        pointerId: number;
+        startX: number;
+        startY: number;
+        locked: "none" | "horizontal" | "vertical";
+        ready: boolean;
+    } | null>(null);
+    const swipeSuppressedClickRef = useRef(false);
+    const swipeClickResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+        null
+    );
+
+    useEffect(() => {
+        return () => {
+            if (longPressTimerRef.current) {
+                clearTimeout(longPressTimerRef.current);
+            }
+            if (swipeClickResetTimerRef.current) {
+                clearTimeout(swipeClickResetTimerRef.current);
+            }
+        };
+    }, []);
+
+    const cancelLongPress = () => {
+        if (longPressTimerRef.current) {
+            clearTimeout(longPressTimerRef.current);
+            longPressTimerRef.current = null;
+        }
+    };
+
+    const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+        if (selectionMode) return;
+        if (e.pointerType === "mouse" && e.button !== 0) return;
+        if (e.target instanceof Element && e.target.closest("button")) return;
+
+        cancelLongPress();
+        longPressTriggeredRef.current = false;
+        longPressTimerRef.current = setTimeout(() => {
+            longPressTriggeredRef.current = true;
+            swipeRef.current = null;
+            setSwipeState(null);
+            onEnterSelection(msg.id);
+        }, 450);
+
+        swipeRef.current = {
+            pointerId: e.pointerId,
+            startX: e.clientX,
+            startY: e.clientY,
+            locked: "none",
+            ready: false,
+        };
+    };
+
+    const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+        const swipe = swipeRef.current;
+        if (!swipe || swipe.pointerId !== e.pointerId) return;
+
+        const dx = e.clientX - swipe.startX;
+        const dy = e.clientY - swipe.startY;
+
+        if (Math.hypot(dx, dy) > 8) {
+            cancelLongPress();
+        }
+
+        if (swipe.locked === "vertical") return;
+
+        if (swipe.locked === "none") {
+            if (
+                Math.abs(dx) < SWIPE_LOCK_PX &&
+                Math.abs(dy) < SWIPE_LOCK_PX
+            ) {
+                return;
+            }
+
+            const isVertical = Math.abs(dy) > Math.abs(dx);
+            const isInward = isMine ? dx < 0 : dx > 0;
+
+            if (isVertical || !isInward) {
+                swipe.locked = "vertical";
+                return;
+            }
+
+            swipe.locked = "horizontal";
+            window.getSelection()?.removeAllRanges();
+            try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+                // Ignore if pointer capture is unavailable.
+            }
+        }
+
+        const rawDistance = isMine ? Math.max(0, -dx) : Math.max(0, dx);
+        const clampedDistance =
+            rawDistance <= SWIPE_TRIGGER_PX
+                ? rawDistance
+                : SWIPE_TRIGGER_PX +
+                  Math.min(
+                      SWIPE_MAX_PX - SWIPE_TRIGGER_PX,
+                      (rawDistance - SWIPE_TRIGGER_PX) * 0.35
+                  );
+        const offset = isMine ? -clampedDistance : clampedDistance;
+        const ready = rawDistance >= SWIPE_TRIGGER_PX;
+
+        if (
+            ready &&
+            !swipe.ready &&
+            typeof navigator !== "undefined" &&
+            typeof navigator.vibrate === "function"
+        ) {
+            navigator.vibrate(12);
+        }
+
+        swipe.ready = ready;
+        setSwipeState({ offset, ready });
+    };
+
+    const finishPointer = (
+        e: React.PointerEvent<HTMLDivElement>,
+        cancelled: boolean
+    ) => {
+        cancelLongPress();
+        const swipe = swipeRef.current;
+        if (!swipe || swipe.pointerId !== e.pointerId) return;
+
+        const wasHorizontal = swipe.locked === "horizontal";
+        const shouldReply = !cancelled && wasHorizontal && swipe.ready;
+
+        if (wasHorizontal) {
+            try {
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+            } catch {
+                // Ignore if pointer capture is already released.
+            }
+
+            swipeSuppressedClickRef.current = true;
+            if (swipeClickResetTimerRef.current) {
+                clearTimeout(swipeClickResetTimerRef.current);
+            }
+            swipeClickResetTimerRef.current = setTimeout(() => {
+                swipeSuppressedClickRef.current = false;
+                swipeClickResetTimerRef.current = null;
+            }, 50);
+        }
+
+        swipeRef.current = null;
+        setSwipeState(null);
+
+        if (shouldReply) {
+            onReply(msg);
+        }
+    };
+
+    const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+        finishPointer(e, false);
+    };
+
+    const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+        finishPointer(e, true);
+    };
+
+    const handlePointerLeave = () => {
+        if (swipeRef.current?.locked !== "horizontal") {
+            cancelLongPress();
+            swipeRef.current = null;
+        }
+    };
+
+    const handleRowClick = () => {
+        if (longPressTriggeredRef.current) {
+            longPressTriggeredRef.current = false;
+            return;
+        }
+        if (swipeSuppressedClickRef.current) {
+            swipeSuppressedClickRef.current = false;
+            return;
+        }
+        if (selectionMode) {
+            onToggleSelect(msg.id);
+        }
+    };
+
+    const replyTo = msg.replyTo ?? null;
+    const isSwiping = swipeState !== null;
+    const swipeOffset = swipeState?.offset ?? 0;
+    const swipeReady = swipeState?.ready ?? false;
+    const swipeProgress = isSwiping
+        ? Math.min(1, Math.abs(swipeOffset) / SWIPE_TRIGGER_PX)
+        : 0;
+
+    const handleJumpClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+        e.stopPropagation();
+        if (selectionMode) {
+            onToggleSelect(msg.id);
+            return;
+        }
+        if (replyTo) {
+            onJumpToMessage(replyTo.messageId);
+        }
+    };
+
+    const rowControls = selectionMode ? (
+        <button
+            type="button"
+            className={`${styles.selectToggle} ${isSelected ? styles.selectToggleActive : ""}`}
+            onClick={(e) => {
+                e.stopPropagation();
+                onToggleSelect(msg.id);
+            }}
+            aria-label={isSelected ? "Deselect message" : "Select message"}
+        >
+            <i
+                className={
+                    isSelected
+                        ? "fa-solid fa-circle-check"
+                        : "fa-regular fa-circle"
+                }
+                aria-hidden="true"
+            />
+        </button>
+    ) : null;
+
+    return (
+        <Fragment>
+            {showDateDivider && (
+                <div className={styles.dateDivider}>
+                    {formatDateSeparator(msg.createdAt)}
+                </div>
+            )}
+            <div
+                data-message-id={msg.id}
+                className={`${styles.messageRow} ${
+                    groupedWithPrev ? styles.rowGapTight : styles.rowGapNormal
+                } ${isMine ? styles.rowSent : styles.rowReceived} ${isSelected ? styles.selected : ""} ${isHighlighted ? styles.rowHighlighted : ""}`}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={handlePointerCancel}
+                onPointerLeave={handlePointerLeave}
+                onClick={handleRowClick}
+            >
+                {isSwiping && Math.abs(swipeOffset) > 2 && (
+                    <span
+                        className={`${styles.swipeReplyIcon} ${
+                            isMine
+                                ? styles.swipeReplyIconRight
+                                : styles.swipeReplyIconLeft
+                        } ${swipeReady ? styles.swipeReplyIconReady : ""}`}
+                        style={{
+                            opacity: swipeProgress,
+                            transform: `translateY(-50%) scale(${swipeReady ? 1.08 : 0.62 + swipeProgress * 0.38})`,
+                        }}
+                        aria-hidden="true"
+                    >
+                        <i className="fa-solid fa-reply" />
+                    </span>
+                )}
+
+                <div
+                    className={`${styles.swipeContent} ${
+                        isMine
+                            ? styles.swipeContentSent
+                            : styles.swipeContentReceived
+                    } ${isSwiping ? styles.swipeDragging : ""}`}
+                    style={
+                        isSwiping
+                            ? { transform: `translateX(${swipeOffset}px)` }
+                            : undefined
+                    }
+                >
+                    {!isMine && (
+                        <div className={styles.peerAvatarSlot} aria-hidden="true">
+                            {showPeerAvatar && (
+                                <span className={styles.peerAvatarMini}>
+                                    {peerInitials}
+                                </span>
+                            )}
+                        </div>
+                    )}
+
+                    {isMine && rowControls}
+
+                    <div
+                        className={`${styles.bubble} ${isMine ? styles.bubbleSent : styles.bubbleReceived} ${radiusClass}`}
+                    >
+                        {replyTo && (
+                            <button
+                                type="button"
+                                className={`${styles.quoteBlock} ${isMine ? styles.quoteSent : styles.quoteReceived}`}
+                                onClick={handleJumpClick}
+                                aria-label={`Jump to replied message from ${replySenderLabel}`}
+                            >
+                                <span className={styles.quoteSender}>
+                                    {replySenderLabel}
+                                </span>
+                                <span className={styles.quoteText}>
+                                    {replyTo.text}
+                                </span>
+                            </button>
+                        )}
+                        <span className={styles.messageText}>{msg.text}</span>
+                        <span className={styles.timestamp}>
+                            {formatMessageTime(msg.createdAt)}
+                        </span>
+                    </div>
+
+                    {!isMine && rowControls}
+                </div>
+            </div>
+        </Fragment>
+    );
+}
+
 export default function ConversationView({
     chat,
     currentUser,
@@ -125,6 +486,10 @@ export default function ConversationView({
     );
     const [selectionMode, setSelectionMode] = useState(false);
     const [pendingDeleteIds, setPendingDeleteIds] = useState<string[]>([]);
+    const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+    const [highlightedMessageId, setHighlightedMessageId] = useState<
+        string | null
+    >(null);
 
     const messagesContainerRef = useRef<HTMLDivElement>(null);
     const bottomRef = useRef<HTMLDivElement>(null);
@@ -134,8 +499,7 @@ export default function ConversationView({
     const hasPaginatedRef = useRef(false);
     const hasInitialScrollRef = useRef(false);
     const shouldStickToBottomRef = useRef(true);
-    const longPressTriggeredRef = useRef(false);
-    const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
         null
     );
 
@@ -177,6 +541,12 @@ export default function ConversationView({
         return true;
     }, [selectedMessages, messageMap, currentUser.uid]);
 
+    const singleSelectedMessage = useMemo(() => {
+        if (selectedMessages.size !== 1) return null;
+        const [onlyId] = selectedMessages;
+        return messageMap.get(onlyId) ?? null;
+    }, [selectedMessages, messageMap]);
+
     // Subscribe to live messages for the active chat (component is keyed by chat.id).
     useEffect(() => {
         const unsubscribe = chatService.subscribeToMessages(
@@ -205,29 +575,33 @@ export default function ConversationView({
         };
     }, [chat.id, onShowToast]);
 
-    // Clear any pending long-press timer on unmount.
+    // Clear any pending highlight timer on unmount.
     useEffect(() => {
         return () => {
-            if (longPressTimerRef.current) {
-                clearTimeout(longPressTimerRef.current);
+            if (highlightTimerRef.current) {
+                clearTimeout(highlightTimerRef.current);
             }
         };
     }, []);
 
-    // Press Escape to exit multi-select mode cleanly.
+    // Press Escape to exit multi-select mode or cancel an active reply.
     useEffect(() => {
-        if (!selectionMode || pendingDeleteIds.length > 0) return;
+        if (showEmojiPicker || pendingDeleteIds.length > 0) return;
+        if (!selectionMode && !replyingTo) return;
 
         const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === "Escape") {
+            if (e.key !== "Escape") return;
+            if (selectionMode) {
                 setSelectionMode(false);
                 setSelectedMessages(new Set());
+            } else if (replyingTo) {
+                setReplyingTo(null);
             }
         };
 
         window.addEventListener("keydown", handleKeyDown);
         return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [selectionMode, pendingDeleteIds.length]);
+    }, [selectionMode, replyingTo, showEmojiPicker, pendingDeleteIds.length]);
 
     // Mark active chat as read whenever it has unread messages.
     useEffect(() => {
@@ -367,9 +741,17 @@ export default function ConversationView({
             await chatService.sendTextMessage(
                 chat.id,
                 trimmed,
-                currentUser.uid
+                currentUser.uid,
+                replyingTo
+                    ? {
+                          messageId: replyingTo.id,
+                          senderId: replyingTo.senderId,
+                          text: replyingTo.text,
+                      }
+                    : null
             );
             setDraft("");
+            setReplyingTo(null);
             setShowEmojiPicker(false);
             requestAnimationFrame(() => {
                 bottomRef.current?.scrollIntoView({ behavior: "auto" });
@@ -425,6 +807,57 @@ export default function ConversationView({
         setSelectedMessages(new Set());
     };
 
+    const handleEnterSelection = (id: string) => {
+        setSelectionMode(true);
+        setSelectedMessages(new Set([id]));
+    };
+
+    const handleStartReply = (msg: Message) => {
+        setReplyingTo(msg);
+        requestAnimationFrame(() => {
+            textareaRef.current?.focus();
+        });
+    };
+
+    const handleJumpToMessage = (messageId: string) => {
+        const container = messagesContainerRef.current;
+        const rows =
+            container?.querySelectorAll<HTMLDivElement>("[data-message-id]");
+        const targetNode = rows
+            ? Array.from(rows).find(
+                  (el) => el.dataset.messageId === messageId
+              ) ?? null
+            : null;
+
+        if (!targetNode) {
+            onShowToast(
+                hasMore
+                    ? "Original message isn't loaded yet — load older messages above."
+                    : "Original message is no longer available.",
+                "info"
+            );
+            return;
+        }
+
+        targetNode.scrollIntoView({ behavior: "smooth", block: "center" });
+
+        if (highlightTimerRef.current) {
+            clearTimeout(highlightTimerRef.current);
+        }
+        if (highlightedMessageId === messageId) {
+            setHighlightedMessageId(null);
+            requestAnimationFrame(() => {
+                setHighlightedMessageId(messageId);
+            });
+        } else {
+            setHighlightedMessageId(messageId);
+        }
+        highlightTimerRef.current = setTimeout(() => {
+            setHighlightedMessageId(null);
+            highlightTimerRef.current = null;
+        }, 1500);
+    };
+
     const handleCopy = async () => {
         const filtered = messages
             .filter((m) => selectedMessages.has(m.id))
@@ -475,6 +908,9 @@ export default function ConversationView({
             const deletedSet = new Set(idsToDelete);
             setOlderMessages((prev) =>
                 prev.filter((m) => !deletedSet.has(m.id))
+            );
+            setReplyingTo((prev) =>
+                prev && deletedSet.has(prev.id) ? null : prev
             );
             const count = idsToDelete.length;
             onShowToast(
@@ -670,123 +1106,37 @@ export default function ConversationView({
                         const groupedWithNext = shouldGroupTogether(msg, next);
 
                         const isMine = isSelf || msg.senderId === currentUser.uid;
-                        const isSelected = selectedMessages.has(msg.id);
                         const radiusClass = getGroupRadiusClass(
                             isMine,
                             groupedWithPrev,
                             groupedWithNext
                         );
                         const showPeerAvatar = !isMine && !groupedWithNext;
-
-                        const startLongPress = () => {
-                            if (selectionMode) return;
-                            if (longPressTimerRef.current) {
-                                clearTimeout(longPressTimerRef.current);
-                            }
-                            longPressTriggeredRef.current = false;
-                            longPressTimerRef.current = setTimeout(() => {
-                                longPressTriggeredRef.current = true;
-                                setSelectionMode(true);
-                                setSelectedMessages(new Set([msg.id]));
-                            }, 450);
-                        };
-
-                        const cancelLongPress = () => {
-                            if (longPressTimerRef.current) {
-                                clearTimeout(longPressTimerRef.current);
-                                longPressTimerRef.current = null;
-                            }
-                        };
-
-                        const onRowClick = () => {
-                            if (longPressTriggeredRef.current) {
-                                longPressTriggeredRef.current = false;
-                                return;
-                            }
-                            if (selectionMode) {
-                                toggleSelect(msg.id);
-                            }
-                        };
-
-                        const rowControls = selectionMode ? (
-                            <button
-                                type="button"
-                                className={`${styles.selectToggle} ${isSelected ? styles.selectToggleActive : ""}`}
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    toggleSelect(msg.id);
-                                }}
-                                aria-label={
-                                    isSelected
-                                        ? "Deselect message"
-                                        : "Select message"
-                                }
-                            >
-                                <i
-                                    className={
-                                        isSelected
-                                            ? "fa-solid fa-circle-check"
-                                            : "fa-regular fa-circle"
-                                    }
-                                    aria-hidden="true"
-                                />
-                            </button>
-                        ) : null;
+                        const replySenderLabel = msg.replyTo
+                            ? msg.replyTo.senderId === currentUser.uid
+                                ? "You"
+                                : peerProfile?.displayName ?? "Direct Message"
+                            : "";
 
                         return (
-                            <Fragment key={msg.id}>
-                                {showDateDivider && (
-                                    <div className={styles.dateDivider}>
-                                        {formatDateSeparator(msg.createdAt)}
-                                    </div>
-                                )}
-                                <div
-                                    className={`${styles.messageRow} ${
-                                        groupedWithPrev
-                                            ? styles.rowGapTight
-                                            : styles.rowGapNormal
-                                    } ${isMine ? styles.rowSent : styles.rowReceived} ${isSelected ? styles.selected : ""}`}
-                                    onMouseDown={startLongPress}
-                                    onMouseUp={cancelLongPress}
-                                    onMouseLeave={cancelLongPress}
-                                    onTouchStart={startLongPress}
-                                    onTouchMove={cancelLongPress}
-                                    onTouchEnd={cancelLongPress}
-                                    onClick={onRowClick}
-                                >
-                                    {!isMine && (
-                                        <div
-                                            className={styles.peerAvatarSlot}
-                                            aria-hidden="true"
-                                        >
-                                            {showPeerAvatar && (
-                                                <span
-                                                    className={
-                                                        styles.peerAvatarMini
-                                                    }
-                                                >
-                                                    {peerInitials}
-                                                </span>
-                                            )}
-                                        </div>
-                                    )}
-
-                                    {isMine && rowControls}
-
-                                    <div
-                                        className={`${styles.bubble} ${isMine ? styles.bubbleSent : styles.bubbleReceived} ${radiusClass}`}
-                                    >
-                                        <span className={styles.messageText}>
-                                            {msg.text}
-                                        </span>
-                                        <span className={styles.timestamp}>
-                                            {formatMessageTime(msg.createdAt)}
-                                        </span>
-                                    </div>
-
-                                    {!isMine && rowControls}
-                                </div>
-                            </Fragment>
+                            <MessageRowItem
+                                key={msg.id}
+                                msg={msg}
+                                isMine={isMine}
+                                isSelected={selectedMessages.has(msg.id)}
+                                isHighlighted={highlightedMessageId === msg.id}
+                                selectionMode={selectionMode}
+                                groupedWithPrev={groupedWithPrev}
+                                showDateDivider={showDateDivider}
+                                showPeerAvatar={showPeerAvatar}
+                                peerInitials={peerInitials}
+                                radiusClass={radiusClass}
+                                replySenderLabel={replySenderLabel}
+                                onEnterSelection={handleEnterSelection}
+                                onToggleSelect={toggleSelect}
+                                onReply={handleStartReply}
+                                onJumpToMessage={handleJumpToMessage}
+                            />
                         );
                     })
                 )}
@@ -796,7 +1146,15 @@ export default function ConversationView({
             {showScrollBottom && (
                 <button
                     type="button"
-                    className={`${styles.scrollBottomBtn} ${selectionMode ? styles.scrollBottomRaised : ""}`}
+                    className={`${styles.scrollBottomBtn} ${
+                        selectionMode && replyingTo
+                            ? styles.scrollBottomRaisedWithReply
+                            : selectionMode
+                              ? styles.scrollBottomRaised
+                              : replyingTo
+                                ? styles.scrollBottomWithReply
+                                : ""
+                    }`}
                     onClick={handleScrollToBottom}
                     aria-label="Scroll to latest messages"
                     title="Jump to latest"
@@ -806,7 +1164,9 @@ export default function ConversationView({
             )}
 
             {selectionMode && (
-                <div className={styles.actionDockWrap}>
+                <div
+                    className={`${styles.actionDockWrap} ${replyingTo ? styles.actionDockWithReply : ""}`}
+                >
                     {!canDeleteSelected && (
                         <span className={styles.dockHint}>
                             Only your own messages can be deleted
@@ -828,6 +1188,27 @@ export default function ConversationView({
                             className={styles.dockDivider}
                             aria-hidden="true"
                         />
+
+                        {singleSelectedMessage && (
+                            <button
+                                type="button"
+                                className={`${styles.dockBtn} ${styles.dockBtnReply}`}
+                                onClick={() => {
+                                    setReplyingTo(singleSelectedMessage);
+                                    exitSelection();
+                                    requestAnimationFrame(() => {
+                                        textareaRef.current?.focus();
+                                    });
+                                }}
+                                aria-label="Reply to selected message"
+                            >
+                                <i
+                                    className="fa-solid fa-reply"
+                                    aria-hidden="true"
+                                />
+                                <span>Reply</span>
+                            </button>
+                        )}
 
                         <button
                             type="button"
@@ -902,6 +1283,44 @@ export default function ConversationView({
                     {showEmojiPicker && (
                         <EmojiPicker onSelect={handleInsertEmoji} />
                     )}
+                    {replyingTo && (
+                        <div
+                            className={styles.replyBanner}
+                            role="status"
+                            aria-live="polite"
+                        >
+                            <div className={styles.replyBannerBody}>
+                                <span className={styles.replyBannerLabel}>
+                                    <i
+                                        className="fa-solid fa-reply"
+                                        aria-hidden="true"
+                                    />
+                                    Replying to{" "}
+                                    {replyingTo.senderId === currentUser.uid
+                                        ? "yourself"
+                                        : peerProfile?.displayName ??
+                                          headerTitle}
+                                </span>
+                                <span className={styles.replyBannerText}>
+                                    {replyingTo.text
+                                        .replace(/\s+/g, " ")
+                                        .trim()}
+                                </span>
+                            </div>
+                            <button
+                                type="button"
+                                className={styles.replyBannerClose}
+                                onClick={() => setReplyingTo(null)}
+                                aria-label="Cancel reply"
+                                title="Cancel reply (Esc)"
+                            >
+                                <i
+                                    className="fa-solid fa-xmark"
+                                    aria-hidden="true"
+                                />
+                            </button>
+                        </div>
+                    )}
                     <div className={styles.inputContainer}>
                         <button
                             type="button"
@@ -929,9 +1348,13 @@ export default function ConversationView({
                             ref={textareaRef}
                             className={styles.chatInput}
                             placeholder={
-                                isSelf
-                                    ? "Write a note to yourself..."
-                                    : `Message ${headerTitle}...`
+                                replyingTo
+                                    ? isSelf
+                                        ? "Write a reply..."
+                                        : `Reply to ${replyingTo.senderId === currentUser.uid ? "yourself" : peerFirstName}...`
+                                    : isSelf
+                                      ? "Write a note to yourself..."
+                                      : `Message ${headerTitle}...`
                             }
                             value={draft}
                             rows={1}

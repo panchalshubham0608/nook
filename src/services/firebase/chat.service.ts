@@ -21,7 +21,7 @@ import {
 import { CHAT_LIMITS, MESSAGE_RETENTION_DAYS } from "../../config/app";
 import { db } from "../../firebase/firestore";
 import type { Chat } from "../../types/chat";
-import type { Message } from "../../types/message";
+import type { Message, MessageReply } from "../../types/message";
 import type { UserProfile } from "../../types/user";
 import { getSelfChatId } from "../../utils/chatIds";
 
@@ -203,7 +203,8 @@ export const chatService = {
     async sendTextMessage(
         chatId: string,
         rawText: string,
-        senderId: string
+        senderId: string,
+        replyTo?: MessageReply | null
     ): Promise<void> {
         const text = rawText.trim();
         if (!text) return;
@@ -217,11 +218,28 @@ export const chatService = {
         const chatRef = doc(db, "chats", chatId);
         const messageRef = doc(collection(db, "chats", chatId, "messages"));
 
+        const sanitizedReplyText = replyTo
+            ? replyTo.text.replace(/\s+/g, " ").trim()
+            : "";
+        const replyPayload: MessageReply | undefined =
+            replyTo && sanitizedReplyText
+                ? {
+                      messageId: replyTo.messageId,
+                      senderId: replyTo.senderId,
+                      text:
+                          sanitizedReplyText.length <=
+                          CHAT_LIMITS.replyPreviewMaxLength
+                              ? sanitizedReplyText
+                              : `${sanitizedReplyText.slice(0, CHAT_LIMITS.replyPreviewMaxLength - 1)}…`,
+                  }
+                : undefined;
+
         const batch = writeBatch(db);
         batch.set(messageRef, {
             type: "text",
             text,
             senderId,
+            ...(replyPayload ? { replyTo: replyPayload } : {}),
             createdAt: serverTimestamp(),
             expiresAt: computeExpiresAt(),
         });

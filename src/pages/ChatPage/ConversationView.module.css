@@ -12,6 +12,8 @@
 .messages {
     flex: 1;
     overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior-x: contain;
     padding: 18px 18px 14px;
     display: flex;
     flex-direction: column;
@@ -186,11 +188,12 @@
 }
 
 .messageRow {
+    position: relative;
     display: flex;
-    align-items: flex-end;
-    gap: 8px;
+    align-items: center;
     padding: 1.5px 6px;
     border-radius: var(--radius);
+    touch-action: pan-y;
     transition: background 0.14s ease;
     animation: bubbleIn 0.16s ease;
 }
@@ -213,6 +216,70 @@
 
 .selected {
     background: var(--bg-selected);
+}
+
+.rowHighlighted {
+    animation: messageHighlight 1.45s ease;
+}
+
+.swipeContent {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    transition: transform 0.24s cubic-bezier(0.2, 0.9, 0.3, 1.1);
+}
+
+.swipeContentSent {
+    justify-content: flex-end;
+}
+
+.swipeContentReceived {
+    justify-content: flex-start;
+}
+
+.swipeDragging {
+    transition: none;
+    user-select: none;
+    will-change: transform;
+}
+
+.swipeReplyIcon {
+    position: absolute;
+    top: 50%;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    box-shadow: var(--shadow-sm);
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    transition:
+        background 0.14s ease,
+        border-color 0.14s ease,
+        color 0.14s ease,
+        box-shadow 0.14s ease;
+}
+
+.swipeReplyIconLeft {
+    left: 10px;
+}
+
+.swipeReplyIconRight {
+    right: 10px;
+}
+
+.swipeReplyIconReady {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #ffffff;
+    box-shadow: var(--bubble-sent-shadow);
 }
 
 .peerAvatarSlot {
@@ -321,6 +388,75 @@
     border-bottom-left-radius: 5px;
 }
 
+.quoteBlock {
+    width: 100%;
+    text-align: left;
+    border: none;
+    border-radius: 10px;
+    padding: 6px 9px;
+    margin-bottom: 6px;
+    border-left: 3px solid transparent;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    white-space: normal;
+    cursor: pointer;
+    transition: background 0.14s ease, opacity 0.14s ease;
+}
+
+.quoteSent {
+    background: rgba(255, 255, 255, 0.16);
+    border-left-color: #99f6e4;
+    color: #ffffff;
+}
+
+.quoteSent:hover {
+    background: rgba(255, 255, 255, 0.24);
+}
+
+.quoteReceived {
+    background: var(--accent-softer);
+    border-left-color: var(--accent);
+    color: var(--text-primary);
+}
+
+.quoteReceived:hover {
+    background: var(--accent-soft);
+}
+
+.quoteSender {
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.25;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.quoteSent .quoteSender {
+    color: #ccfbf1;
+}
+
+.quoteReceived .quoteSender {
+    color: var(--accent-text);
+}
+
+.quoteText {
+    font-size: 12px;
+    line-height: 1.35;
+    opacity: 0.88;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-word;
+}
+
+.quoteReceived .quoteText {
+    color: var(--text-secondary);
+    opacity: 1;
+}
+
 .messageText {
     display: block;
 }
@@ -355,11 +491,24 @@
     justify-content: center;
     font-size: 14px;
     z-index: 8;
+    transition:
+        bottom 0.18s ease,
+        background 0.14s ease,
+        border-color 0.14s ease,
+        transform 0.14s ease;
     animation: bubbleIn 0.16s ease;
+}
+
+.scrollBottomWithReply {
+    bottom: 146px;
 }
 
 .scrollBottomRaised {
     bottom: 148px;
+}
+
+.scrollBottomRaisedWithReply {
+    bottom: 210px;
 }
 
 .scrollBottomBtn:hover {
@@ -379,8 +528,13 @@
     flex-direction: column;
     align-items: center;
     gap: 6px;
-    max-width: calc(100% - 28px);
+    max-width: calc(100% - 20px);
     pointer-events: none;
+    transition: bottom 0.18s ease;
+}
+
+.actionDockWithReply {
+    bottom: 144px;
 }
 
 .actionDock {
@@ -464,10 +618,12 @@
     transform: scale(0.95);
 }
 
+.dockBtnReply i,
 .dockBtnCopy i {
     color: #5eead4;
 }
 
+.dockBtnReply:hover:not(:disabled),
 .dockBtnCopy:hover:not(:disabled) {
     background: rgba(20, 184, 166, 0.22);
     color: #ffffff;
@@ -536,8 +692,9 @@
     }
 
     .dockBtn {
-        padding: 0 11px;
-        font-size: 12.5px;
+        padding: 0 9px;
+        gap: 5px;
+        font-size: 12px;
     }
 }
 
@@ -583,6 +740,78 @@
 
 .composerAnchor {
     position: relative;
+}
+
+.replyBanner {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px 8px 12px;
+    margin-bottom: 7px;
+    border-radius: 16px;
+    background: var(--bg-glass);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    border-left: 3.5px solid var(--accent);
+    box-shadow: var(--shadow-xs);
+    animation: replySlideIn 0.16s cubic-bezier(0.2, 0.85, 0.3, 1);
+}
+
+.replyBannerBody {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.replyBannerLabel {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--accent-text);
+    line-height: 1.25;
+}
+
+.replyBannerLabel i {
+    font-size: 10.5px;
+    color: var(--accent);
+}
+
+.replyBannerText {
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.replyBannerClose {
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    border: none;
+    background: var(--bg-subtle);
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    transition: background 0.14s ease, color 0.14s ease, transform 0.1s ease;
+}
+
+.replyBannerClose:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
+.replyBannerClose:active {
+    transform: scale(0.92);
 }
 
 .inputContainer {
@@ -687,6 +916,29 @@
     from {
         opacity: 0;
         transform: translateY(4px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes messageHighlight {
+    0% {
+        background: rgba(13, 148, 136, 0.24);
+    }
+    55% {
+        background: rgba(13, 148, 136, 0.14);
+    }
+    100% {
+        background: transparent;
+    }
+}
+
+@keyframes replySlideIn {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
     }
     to {
         opacity: 1;

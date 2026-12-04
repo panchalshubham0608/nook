@@ -407,6 +407,7 @@ service cloud.firestore {
             'type',
             'text',
             'senderId',
+            'replyTo',
             'createdAt',
             'expiresAt'
           ])
@@ -422,6 +423,31 @@ service cloud.firestore {
           && request.resource.data.text is string
           && request.resource.data.text.trim().size() >= 1
           && request.resource.data.text.size() <= 4000
+          && (
+            !request.resource.data.keys().hasAny(['replyTo'])
+            || request.resource.data.replyTo == null
+            || (
+              request.resource.data.replyTo is map
+              && request.resource.data.replyTo.keys().hasOnly([
+                'messageId',
+                'senderId',
+                'text'
+              ])
+              && request.resource.data.replyTo.keys().hasAll([
+                'messageId',
+                'senderId',
+                'text'
+              ])
+              && request.resource.data.replyTo.messageId is string
+              && request.resource.data.replyTo.messageId.size() >= 1
+              && request.resource.data.replyTo.messageId.size() <= 128
+              && request.resource.data.replyTo.senderId is string
+              && request.resource.data.replyTo.senderId in get(/databases/$(database)/documents/chats/$(chatId)).data.participants
+              && request.resource.data.replyTo.text is string
+              && request.resource.data.replyTo.text.trim().size() >= 1
+              && request.resource.data.replyTo.text.size() <= 160
+            )
+          )
           && request.resource.data.createdAt == request.time
           && (
             request.resource.data.expiresAt == null
