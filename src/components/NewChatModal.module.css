@@ -1,0 +1,244 @@
+.overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(18, 33, 28, 0.38);
+    backdrop-filter: blur(5px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 1000;
+    animation: fadeIn 0.16s ease;
+}
+
+.modal {
+    width: 100%;
+    max-width: 430px;
+    background: var(--bg-card);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
+    border: 1px solid var(--border);
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    animation: popIn 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.title {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.closeBtn {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.closeBtn:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
+.description {
+    font-size: 13px;
+    color: var(--text-secondary);
+    line-height: 1.5;
+}
+
+.searchForm {
+    display: flex;
+    gap: 8px;
+}
+
+.inputGroup {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding-left: 13px;
+    background: var(--bg-primary);
+    transition: var(--transition);
+}
+
+.inputGroup:focus-within {
+    background: var(--bg-card);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3.5px var(--accent-ring);
+}
+
+.atPrefix {
+    color: var(--accent);
+    font-weight: 700;
+    font-size: 15px;
+}
+
+.input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    background: transparent;
+    padding: 11px 10px 11px 4px;
+    font-size: 14px;
+    outline: none;
+}
+
+.input:focus-visible {
+    outline: none;
+}
+
+.searchBtn {
+    padding: 0 18px;
+    border-radius: var(--radius);
+    border: none;
+    background: var(--bubble-sent-bg);
+    color: #ffffff;
+    font-size: 14px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    box-shadow: var(--bubble-sent-shadow);
+}
+
+.searchBtn:hover:not(:disabled) {
+    filter: brightness(1.06);
+}
+
+.searchBtn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    box-shadow: none;
+}
+
+.error {
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--error-bg);
+    border: 1px solid var(--error-border);
+    color: var(--error);
+    font-size: 13px;
+}
+
+.resultCard {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 13px 14px;
+    border-radius: var(--radius);
+    border: 1px solid var(--accent-soft);
+    background: var(--accent-softer);
+}
+
+.userInfo {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+
+.userMeta {
+    min-width: 0;
+}
+
+.displayName {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.username {
+    font-size: 12px;
+    color: var(--accent-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.actionBtn {
+    flex-shrink: 0;
+    padding: 9px 14px;
+    border-radius: var(--radius-sm);
+    border: none;
+    background: var(--accent);
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.actionBtn:hover:not(:disabled) {
+    background: var(--accent-hover);
+}
+
+.actionBtn:disabled {
+    opacity: 0.65;
+    cursor: not-allowed;
+}
+
+.secondaryBtn {
+    flex-shrink: 0;
+    padding: 9px 14px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-card);
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.secondaryBtn:hover {
+    background: var(--bg-hover);
+}
+
+.statusPill {
+    flex-shrink: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    padding: 6px 12px;
+    border-radius: var(--radius-pill);
+}
+
+@keyframes fadeIn {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes popIn {
+    from {
+        opacity: 0;
+        transform: translateY(8px) scale(0.97);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}

@@ -1,0 +1,61 @@
+.avatar {
+    flex-shrink: 0;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    color: #ffffff;
+    background: var(--self-badge-bg);
+    user-select: none;
+    letter-spacing: 0.02em;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 1px 3px rgba(18, 33, 28, 0.12);
+}
+
+.self {
+    background: var(--self-badge-bg);
+    box-shadow: 0 3px 10px rgba(13, 148, 136, 0.24);
+}
+
+.sm {
+    width: 34px;
+    height: 34px;
+    font-size: 12px;
+}
+
+.md {
+    width: 44px;
+    height: 44px;
+    font-size: 14px;
+}
+
+.lg {
+    width: 56px;
+    height: 56px;
+    font-size: 18px;
+}
+
+/* Warm, harmonious avatar palette */
+.tone0 {
+    background: linear-gradient(135deg, #0d9488, #0f766e);
+}
+
+.tone1 {
+    background: linear-gradient(135deg, #059669, #047857);
+}
+
+.tone2 {
+    background: linear-gradient(135deg, #0284c7, #0369a1);
+}
+
+.tone3 {
+    background: linear-gradient(135deg, #d97706, #b45309);
+}
+
+.tone4 {
+    background: linear-gradient(135deg, #e11d48, #be123c);
+}
+
+.tone5 {
+    background: linear-gradient(135deg, #65a30d, #4d7c0f);
+}
